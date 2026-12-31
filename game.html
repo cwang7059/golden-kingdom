@@ -1,0 +1,81 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="theme-color" content="#101c2c" />
+  <title>金甲王国 · 3D 领地对冲</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Nunito:wght@600;700;800;900&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="./styles.css" />
+  <script src="https://cdn.jsdelivr.net/npm/three@0.147.0/build/three.min.js"></script>
+</head>
+<body>
+  <main id="game-shell" aria-label="金甲王国游戏区域">
+    <div id="webgl-wrap"></div>
+    <canvas id="hud-canvas"></canvas>
+    <div id="branch-layer"></div>
+
+    <header class="hud-top">
+      <div class="hud-left">
+        <div class="hud-row">
+          <button class="icon-button" id="btn-sound" type="button" aria-label="关闭音效" title="音效">
+            <span data-icon="volume"></span>
+          </button>
+          <button class="icon-button" id="btn-reset" type="button" aria-label="重新开始" title="重新开始">
+            <span data-icon="restart"></span>
+          </button>
+          <div class="gold-pill" aria-label="金币">
+            <span class="coin-icon" data-icon="coin"></span>
+            <span id="ui-gold">50</span>
+          </div>
+        </div>
+        <div class="wave-box">
+          <div class="wave-head">
+            <span id="ui-wave">第 1 / 8 波</span>
+            <span id="ui-wave-tip">准备中</span>
+          </div>
+          <div class="wave-track" aria-hidden="true"><div class="wave-fill" id="ui-wave-fill"></div></div>
+        </div>
+      </div>
+      <div id="minimap-wrap">
+        <canvas id="minimap" width="180" height="216" role="img" aria-label="领地小地图"></canvas>
+        <span class="minimap-label">领地</span>
+      </div>
+    </header>
+
+    <div id="banner" role="status" aria-live="polite">踩地面虚线框造骑兵营！</div>
+
+    <div class="skills-wrap" aria-label="英雄技能">
+      <button class="skill-btn" id="sk-cleave" type="button" aria-label="旋风斩，快捷键空格">
+        <span class="skill-key">Space</span>
+        <span class="ico" data-icon="swords"></span>
+        <span class="lbl">旋风斩</span>
+        <span class="skill-cd" id="cd-cleave">0</span>
+      </button>
+      <button class="skill-btn buff" id="sk-horn" type="button" aria-label="鼓舞，快捷键 E">
+        <span class="skill-key">E</span>
+        <span class="ico" data-icon="horn"></span>
+        <span class="lbl">鼓舞</span>
+        <span class="skill-cd" id="cd-horn">0</span>
+      </button>
+    </div>
+
+    <div class="hint-chip"><span class="desktop-hint">拖动移动 · WASD 方向 · Space / E 技能</span><span class="mobile-hint">按住地面拖动移动</span></div>
+
+    <div id="modal" role="dialog" aria-modal="true" aria-labelledby="modal-title">
+      <div class="modal-card">
+        <div class="modal-crest" data-icon="crown"></div>
+        <h2 class="modal-title" id="modal-title">防线胜利！</h2>
+        <div class="modal-stats" id="modal-stats"></div>
+        <button class="modal-btn" id="modal-restart" type="button">再守一次王国</button>
+      </div>
+    </div>
+  </main>
+  <script src="./vendor/three-r147/GLTFLoader.js"></script>
+  <script src="./art.js"></script>
+  <script src="./models.js"></script>
+  <script src="./game.js"></script>
+</body>
+</html>
