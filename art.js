@@ -11,8 +11,9 @@ const ICON_PATHS = {
     { d: 'M4 8V3m0 5h5M5.2 7a8 8 0 1 1-1 7M12 8v4l3 2' }
   ],
   coin: [
-    { d: 'M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20Z' },
-    { d: 'M12 5a7 7 0 1 0 0 14 7 7 0 0 0 0-14ZM9 9h4a2 2 0 0 1 0 4h-3a2 2 0 0 0 0 4h4m-3-10v12' }
+    { d: 'M12 2.5a9.5 9.5 0 1 0 0 19 9.5 9.5 0 0 0 0-19Z' },
+    { d: 'M12 5.4a6.6 6.6 0 1 0 0 13.2 6.6 6.6 0 0 0 0-13.2Z' },
+    { d: 'M12 7.8 14.4 12 12 16.2 9.6 12Z', fill: true }
   ],
   swords: [
     { d: 'm4 3 7 7m-7-4v-3h3l13 13v4h-4L5 9M20 3l-7 7m7-4v-3h-3L4 16v4h4l11-11M7 17l-3 3m13-3 3 3' }
@@ -311,6 +312,66 @@ function makeBannerTexture() {
   return canvasTexture(canvas);
 }
 
+function makeCoinTexture() {
+  const [canvas, ctx] = makeCanvas(128);
+  const cx = 64, cy = 64;
+  const baseGrad = ctx.createRadialGradient(44, 38, 6, cx, cy, 62);
+  baseGrad.addColorStop(0, '#fff4b8');
+  baseGrad.addColorStop(0.45, '#f2c24b');
+  baseGrad.addColorStop(0.82, '#c88722');
+  baseGrad.addColorStop(1, '#8c5510');
+  ctx.fillStyle = baseGrad;
+  ctx.beginPath();
+  ctx.arc(cx, cy, 62, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.strokeStyle = '#ffec9e';
+  ctx.lineWidth = 4;
+  ctx.beginPath();
+  ctx.arc(cx, cy, 52, 0, Math.PI * 2);
+  ctx.stroke();
+
+  ctx.strokeStyle = '#9c6216';
+  ctx.lineWidth = 3;
+  ctx.beginPath();
+  ctx.arc(cx, cy, 46, 0, Math.PI * 2);
+  ctx.stroke();
+
+  const innerGrad = ctx.createRadialGradient(50, 46, 4, cx, cy, 42);
+  innerGrad.addColorStop(0, '#ffe88a');
+  innerGrad.addColorStop(0.7, '#dfa131');
+  innerGrad.addColorStop(1, '#a86b18');
+  ctx.fillStyle = innerGrad;
+  ctx.beginPath();
+  ctx.arc(cx, cy, 44, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Embossed diamond emblem matching the HUD coin icon.
+  ctx.fillStyle = '#8b530e';
+  ctx.beginPath();
+  ctx.moveTo(cx, cy - 22);
+  ctx.lineTo(cx + 15, cy);
+  ctx.lineTo(cx, cy + 22);
+  ctx.lineTo(cx - 15, cy);
+  ctx.closePath();
+  ctx.fill();
+
+  ctx.fillStyle = '#fff1a6';
+  ctx.beginPath();
+  ctx.moveTo(cx, cy - 24);
+  ctx.lineTo(cx + 13, cy - 2);
+  ctx.lineTo(cx, cy + 20);
+  ctx.lineTo(cx - 13, cy - 2);
+  ctx.closePath();
+  ctx.fill();
+
+  ctx.fillStyle = 'rgba(255, 255, 240, 0.45)';
+  ctx.beginPath();
+  ctx.ellipse(44, 34, 16, 7, -0.55, 0, Math.PI * 2);
+  ctx.fill();
+  return canvasTexture(canvas);
+}
+
 function createArtTextures() {
   return {
     toonRamp: makeToonRamp(),
@@ -320,7 +381,8 @@ function createArtTextures() {
     stone: makeStoneTexture(),
     roof: makeRoofTexture(),
     wood: makeWoodTexture(),
-    banner: makeBannerTexture()
+    banner: makeBannerTexture(),
+    coin: makeCoinTexture()
   };
 }
 

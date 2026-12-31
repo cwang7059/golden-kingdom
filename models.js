@@ -8,7 +8,20 @@
     archerRider: { url: './assets/models/archer/rider.glb' },
     archerHorse: { url: './assets/models/archer/horse.glb' },
     archerBow: { url: './assets/models/archer/bow.glb' },
-    archerArrow: { url: './assets/models/archer/arrow.glb' }
+    archerArrow: { url: './assets/models/archer/arrow.glb' },
+    wolf: { url: './assets/models/wolf/wolf.glb' },
+    bush: { url: './assets/models/env/bush.glb' },
+    rock: { url: './assets/models/env/rock.glb' },
+    treeRound1: { url: './assets/models/env/karaagac_1.glb' },
+    treeRound2: { url: './assets/models/env/karaagac_2.glb' },
+    treeTall1: { url: './assets/models/env/kavak_1.glb' },
+    treeTall2: { url: './assets/models/env/kavak_2.glb' },
+    propTarget: { url: './assets/models/props/target.glb' },
+    propCart: { url: './assets/models/props/araba.glb' },
+    propHay: { url: './assets/models/props/saman_yigini.glb' },
+    propChest: { url: './assets/models/props/kamp-sandik.glb' },
+    propFirewood: { url: './assets/models/props/kamp-odun-yigini.glb' },
+    propCampfire: { url: './assets/models/props/kamp-ocak.glb' }
   };
 
   let gradientMap = null;
@@ -55,6 +68,7 @@
       name: `${original.name || key}_toon`,
       map: original.map || null,
       color,
+      vertexColors: Boolean(original.vertexColors),
       gradientMap,
       side: original.side,
       transparent: original.transparent,
@@ -88,10 +102,9 @@
     model.scale.setScalar(scale);
     model.position.set(-center.x * scale, -bounds.min.y * scale, -center.z * scale);
 
-    // KayKit's authored forward is -Z; game movement uses +Z.
+    // KayKit models are authored facing +Z, matching game movement heading atan2(dx, dz).
     const content = new THREE.Group();
     content.name = `glb_${key}`;
-    content.rotation.y = Math.PI;
     content.add(model);
 
     const mixer = new THREE.AnimationMixer(model);
@@ -333,6 +346,39 @@
     });
   }
 
+  function attachStatic(target, key, options = {}) {
+    if (!target || !MODELS[key]) return Promise.resolve(false);
+    return loadSource(key).then(source => {
+      if (target.userData.retired) return false;
+      const model = source.scene.clone(true);
+      const tint = options.tint || '#ffffff';
+      convertMaterials(model, key, tint, options.emissiveBoost ?? 0.3);
+
+      const bounds = new THREE.Box3().setFromObject(model);
+      const size = bounds.getSize(new THREE.Vector3());
+      const center = bounds.getCenter(new THREE.Vector3());
+      const scale = options.scale
+        ? options.scale
+        : (options.height || 1.5) / Math.max(0.001, size.y);
+      model.scale.setScalar(scale);
+      model.position.set(-center.x * scale, -bounds.min.y * scale, -center.z * scale);
+
+      const content = new THREE.Group();
+      content.name = `glb_${key}`;
+      if (options.rotationY) content.rotation.y = options.rotationY;
+      content.add(model);
+
+      if (options.replace !== false) target.clear();
+      target.add(content);
+      target.userData.modelKey = key;
+      target.traverse(node => {
+        if (node.isMesh) node.userData.baseMaterial = node.material;
+      });
+      if (options.onLoad) options.onLoad(target);
+      return true;
+    }).catch(() => false);
+  }
+
   function preload() {
     loadSource('archerArrow').then(src => {
       if (arrowTemplate) return;
@@ -343,5 +389,5 @@
     return Promise.allSettled(Object.keys(MODELS).map(loadSource));
   }
 
-  window.KingdomModels = { configure, preload, attach, attachMountedArcher, getArrowMesh, update, action, retire };
+  window.KingdomModels = { configure, preload, attach, attachMountedArcher, attachStatic, getArrowMesh, update, action, retire };
 })();

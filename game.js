@@ -34,25 +34,144 @@
 
   // ==================== AUDIO ====================
   let soundOn = true, audioCtx = null;
-  function playTone(freq, dur, type = 'sine', vol = 0.055, slide = 0) {
-    if (!soundOn) return;
+  let masterGain = null, noiseBuffer = null, sfxCooldown = {};
+  function ensureAudio() {
+    if (!soundOn) return null;
     try {
-      if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+      if (!audioCtx) {
+        audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+        masterGain = audioCtx.createGain();
+        masterGain.gain.value = 0.55;
+        masterGain.connect(audioCtx.destination);
+        const len = Math.floor(audioCtx.sampleRate * 0.6);
+        noiseBuffer = audioCtx.createBuffer(1, len, audioCtx.sampleRate);
+        const data = noiseBuffer.getChannelData(0);
+        for (let i = 0; i < len; i++) data[i] = Math.random() * 2 - 1;
+      }
       if (audioCtx.state === 'suspended') audioCtx.resume();
-      const o = audioCtx.createOscillator(), g = audioCtx.createGain();
-      o.type = type; o.frequency.setValueAtTime(freq, audioCtx.currentTime);
-      if (slide) o.frequency.exponentialRampToValueAtTime(Math.max(40, freq + slide), audioCtx.currentTime + dur);
-      g.gain.setValueAtTime(vol, audioCtx.currentTime);
-      g.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + dur);
-      o.connect(g); g.connect(audioCtx.destination);
-      o.start(); o.stop(audioCtx.currentTime + dur);
+      return audioCtx;
+    } catch {
+      return null;
+    }
+  }
+  function canPlaySfx(tag, gapMs = 45) {
+    if (!soundOn || !tag) return soundOn;
+    const now = performance.now();
+    if (now - (sfxCooldown[tag] || 0) < gapMs) return false;
+    sfxCooldown[tag] = now;
+    return true;
+  }
+  function playTone(freq, dur, type = 'sine', vol = 0.055, slide = 0, delay = 0) {
+    const ctx = ensureAudio();
+    if (!ctx) return;
+    try {
+      const t0 = ctx.currentTime + delay;
+      const o = ctx.createOscillator(), g = ctx.createGain();
+      o.type = type;
+      o.frequency.setValueAtTime(Math.max(40, freq), t0);
+      if (slide) o.frequency.exponentialRampToValueAtTime(Math.max(40, freq + slide), t0 + dur);
+      g.gain.setValueAtTime(0.0001, t0);
+      g.gain.linearRampToValueAtTime(vol, t0 + 0.008);
+      g.gain.exponentialRampToValueAtTime(0.0008, t0 + dur);
+      o.connect(g); g.connect(masterGain || ctx.destination);
+      o.start(t0); o.stop(t0 + dur + 0.02);
     } catch {}
   }
+  function playNoise(dur, vol = 0.05, cutoff = 1200, filterType = 'bandpass', delay = 0) {
+    const ctx = ensureAudio();
+    if (!ctx || !noiseBuffer) return;
+    try {
+      const t0 = ctx.currentTime + delay;
+      const src = ctx.createBufferSource();
+      src.buffer = noiseBuffer;
+      const filter = ctx.createBiquadFilter();
+      filter.type = filterType;
+      filter.frequency.setValueAtTime(cutoff, t0);
+      filter.Q.value = 1.4;
+      const g = ctx.createGain();
+      g.gain.setValueAtTime(0.0001, t0);
+      g.gain.linearRampToValueAtTime(vol, t0 + 0.006);
+      g.gain.exponentialRampToValueAtTime(0.0008, t0 + dur);
+      src.connect(filter); filter.connect(g); g.connect(masterGain || ctx.destination);
+      src.start(t0); src.stop(t0 + dur + 0.02);
+    } catch {}
+  }
+  const SFX = {
+    coin(pitch = 0) {
+      if (!canPlaySfx('coin', 50)) return;
+      const base = 1120 + pitch * 80 + Math.random() * 90;
+      playTone(base, 0.075, 'sine', 0.055, 160);
+      playTone(base * 1.498, 0.14, 'triangle', 0.04, 60, 0.045);
+    },
+    pay(ratio = 0) {
+      if (!canPlaySfx('pay', 65)) return;
+      const f = 680 + ratio * 340;
+      playTone(f, 0.055, 'triangle', 0.038, 120);
+    },
+    shoot() {
+      if (!canPlaySfx('shoot', 80)) return;
+      playNoise(0.065, 0.045, 2200, 'highpass');
+      playTone(540 + Math.random() * 60, 0.055, 'triangle', 0.032, -260);
+    },
+    volley() {
+      if (!canPlaySfx('volley', 160)) return;
+      playNoise(0.16, 0.09, 1900, 'highpass');
+      [0, 0.03, 0.06].forEach((d, i) => playTone(640 + i * 95, 0.11, 'triangle', 0.048, -280, d));
+    },
+    horn() {
+      [293.66, 440, 587.33].forEach((f, i) => playTone(f, 0.55 - i * 0.06, 'sawtooth', 0.032, 8, i * 0.06));
+      playTone(146.83, 0.62, 'triangle', 0.045, 0, 0);
+    },
+    hit() {
+      if (!canPlaySfx('hit', 55)) return;
+      playNoise(0.05, 0.035, 900, 'bandpass');
+      playTone(210 + Math.random() * 50, 0.05, 'square', 0.018, -90);
+    },
+    kill() {
+      if (!canPlaySfx('kill', 55)) return;
+      playTone(340, 0.08, 'triangle', 0.045, -140);
+      playTone(510, 0.09, 'sine', 0.025, 110, 0.03);
+    },
+    cannon() {
+      if (!canPlaySfx('cannon', 90)) return;
+      playNoise(0.24, 0.11, 320, 'lowpass');
+      playTone(125, 0.22, 'sawtooth', 0.065, -75);
+    },
+    ice() {
+      if (!canPlaySfx('ice', 90)) return;
+      playNoise(0.14, 0.045, 3600, 'highpass');
+      playTone(1380, 0.12, 'sine', 0.032, -480);
+      playTone(1860, 0.16, 'triangle', 0.022, -320, 0.03);
+    },
+    build() {
+      [440, 554.37, 659.25, 880].forEach((f, i) => playTone(f, 0.18, 'triangle', 0.055, 0, i * 0.055));
+      playNoise(0.12, 0.045, 800, 'bandpass', 0.02);
+    },
+    error() {
+      playTone(180, 0.11, 'square', 0.04, -40);
+      playTone(140, 0.14, 'square', 0.038, -30, 0.09);
+    },
+    waveStart() {
+      playTone(196, 0.42, 'sawtooth', 0.036, -12);
+      playTone(293.66, 0.48, 'triangle', 0.042, 0, 0.12);
+    },
+    waveClear() {
+      [523.25, 659.25, 783.99].forEach((f, i) => playTone(f, 0.22, 'triangle', 0.048, 0, i * 0.08));
+    },
+    victory() {
+      [523.25, 659.25, 783.99, 1046.5].forEach((f, i) => playTone(f, 0.38, 'triangle', 0.06, 0, i * 0.11));
+    },
+    defeat() {
+      [293.66, 261.63, 220, 174.61].forEach((f, i) => playTone(f, 0.36, 'sawtooth', 0.045, -18, i * 0.13));
+    }
+  };
+  ['pointerdown', 'keydown'].forEach(ev => window.addEventListener(ev, ensureAudio, { passive: true, once: true }));
   btnSound.onclick = () => {
     soundOn = !soundOn;
     btnSound.innerHTML = iconSvg(soundOn ? 'volume' : 'mute');
     btnSound.setAttribute('aria-label', soundOn ? '关闭音效' : '开启音效');
     btnSound.setAttribute('aria-pressed', String(soundOn));
+    if (soundOn) SFX.coin(1);
   };
   document.getElementById('btn-reset').onclick = () => initGame();
   document.getElementById('modal-restart').onclick = () => initGame();
@@ -66,7 +185,8 @@
     stone: texStone,
     roof: texRoof,
     wood: texWood,
-    banner: texBanner
+    banner: texBanner,
+    coin: texCoin
   } = createArtTextures();
   window.KingdomModels?.configure({ gradientMap: toonRamp });
   window.KingdomModels?.preload();
@@ -208,7 +328,8 @@
     leather: solid(0x654735),
     enemyDark: solid(0x4b3434),
     cyanGlow: new THREE.MeshBasicMaterial({ color: 0x69dec9, transparent: true, opacity: 0.72, side: THREE.DoubleSide }),
-    goldCoin: solid(0xd8ad4c, { emissive: 0x64420c, emissiveIntensity: 0.26 }),
+    goldCoin: solid(0xffffff, { map: texCoin, emissive: 0x7c4f0a, emissiveIntensity: 0.28 }),
+    goldCoinRim: solid(0xd49424, { emissive: 0x5c3606, emissiveIntensity: 0.22 }),
     blueKnight: solid(0x315f9f),
     blueHorse: solid(0x8ca5b1),
     redEnemy: solid(0xa94339),
@@ -238,13 +359,53 @@
   };
 
   const GEO = {
-    coin: new THREE.CylinderGeometry(0.28, 0.28, 0.09, 16),
+    coin: new THREE.CylinderGeometry(0.3, 0.3, 0.085, 28),
+    coinMats: null,
     box1: new THREE.BoxGeometry(1, 1, 1),
     sphere1: new THREE.SphereGeometry(0.5, 12, 10),
     cone1: new THREE.ConeGeometry(0.8, 1.2, 8),
     cyl1: new THREE.CylinderGeometry(0.5, 0.5, 1, 12),
     ring: new THREE.RingGeometry(0.75, 1.0, 32)
   };
+  GEO.coinMats = [MAT.goldCoinRim, MAT.goldCoin, MAT.goldCoin];
+
+  // Uncapped coin stacking via InstancedMesh (1 draw call per stack, thousands of coins).
+  // Beyond instance capacity, each rendered layer scales its thickness so total height still tracks count.
+  function createCoinStackMesh({ capacity = 2048, spacing = 0.092, coinScale = 1.02, baseY = 0, grid3 = false } = {}) {
+    const inst = new THREE.InstancedMesh(GEO.coin, GEO.coinMats, capacity);
+    inst.castShadow = true;
+    inst.receiveShadow = false;
+    inst.frustumCulled = false;
+    inst.count = 0;
+    const dummy = new THREE.Object3D();
+    let lastCount = -1, lastStretch = -1;
+    function sync(visibleCount) {
+      const n = Math.max(0, Math.floor(visibleCount));
+      const shown = Math.min(capacity, n);
+      const stretch = n > capacity ? n / capacity : 1;
+      if (shown === lastCount && Math.abs(stretch - lastStretch) < 1e-5) return;
+      for (let i = 0; i < shown; i++) {
+        if (grid3) {
+          const layer = Math.floor(i / 9);
+          const cellIdx = i % 9;
+          const col = (cellIdx % 3) - 1, row = Math.floor(cellIdx / 3) - 1;
+          const py = baseY + (layer + 0.5) * spacing * stretch;
+          dummy.position.set(col * 0.62 + (layer % 2 ? 0.04 : -0.04), py, row * 0.44);
+        } else {
+          dummy.position.set(0, baseY + (i + 0.5) * spacing * stretch, 0);
+        }
+        dummy.rotation.set(0, (i * 0.83) % (Math.PI * 2), 0);
+        dummy.scale.set(coinScale, coinScale * stretch, coinScale);
+        dummy.updateMatrix();
+        inst.setMatrixAt(i, dummy.matrix);
+      }
+      inst.count = shown;
+      inst.instanceMatrix.needsUpdate = true;
+      lastCount = shown; lastStretch = stretch;
+    }
+    sync(0);
+    return { inst, sync };
+  }
   GEO.ring.rotateX(-Math.PI / 2);
 
   let worldGroup = new THREE.Group();
@@ -321,25 +482,50 @@
     return shield;
   }
 
-  // KayKit CC0 roles: procedural meshes stay as fallback until the GLB arrives.
+  // KayKit CC0 & local GLB roles: procedural meshes stay as fallback until the GLB arrives.
   const GLB_ROLES = {
     hero:  { key: 'knight',   height: 1.9,  tint: '#ffffff' },
     ally:  { key: 'knight',   height: 1.55, tint: '#9ec8ef' },
     grunt: { key: 'skeleton', height: 1.45, tint: '#ffffff', emissiveBoost: 0.55 },
     giant: { key: 'barbarian', height: 2.15, tint: '#ffb2a0' },
     boss:  { key: 'barbarian', height: 2.65, tint: '#ff8f7a' },
-    thief: { key: 'rogue',    height: 1.5,  tint: '#d2c7ef' }
+    thief: { key: 'rogue',    height: 1.5,  tint: '#d2c7ef' },
+    wolf:  { key: 'wolf',     height: 0.95, tint: '#ffffff', isStatic: true, rotationY: 0 }
   };
 
   function decorateWithGlb(target, role) {
     const cfg = GLB_ROLES[role];
     if (!cfg || !window.KingdomModels) return;
+    if (cfg.isStatic) {
+      window.KingdomModels.attachStatic(target, cfg.key, {
+        height: cfg.height,
+        tint: cfg.tint,
+        emissiveBoost: cfg.emissiveBoost,
+        rotationY: cfg.rotationY || 0,
+        onLoad: mesh => makeShadow(mesh, true, false)
+      });
+      return;
+    }
     window.KingdomModels.attach(target, cfg.key, {
       height: cfg.height,
       tint: cfg.tint,
       emissiveBoost: cfg.emissiveBoost,
       onLoad: mesh => makeShadow(mesh, true, false)
     });
+  }
+
+  function addPropGlb(parent, key, x, z, height, rotationY = 0, tint = '#ffffff') {
+    if (!window.KingdomModels?.attachStatic) return null;
+    const g = new THREE.Group();
+    g.position.set(x, 0, z);
+    parent.add(g);
+    window.KingdomModels.attachStatic(g, key, {
+      height,
+      tint,
+      rotationY,
+      onLoad: mesh => makeShadow(mesh, true, true)
+    });
+    return g;
   }
 
   // ==================== ENVIRONMENT ====================
@@ -425,30 +611,58 @@
     ];
     treeSpots.forEach(([tx, tz], i) => addTree(tx, tz, 0.95 + (i % 4) * 0.1, decorGroup, i % 2 === 0));
 
-    [[-20, 24], [19, 22], [-12, 32], [13, 31], [-5, -19], [6, -19], [-22, 8], [22, 8]].forEach(([rx, rz]) => {
+    [[-20, 24], [19, 22], [-12, 32], [13, 31], [-5, -19], [6, -19], [-22, 8], [22, 8]].forEach(([rx, rz], i) => {
+      const g = new THREE.Group();
       const rock = new THREE.Mesh(new THREE.DodecahedronGeometry(0.5 + Math.random() * 0.35, 0), MAT.cliff);
-      rock.position.set(rx, 0.32, rz);
+      rock.position.y = 0.32;
       rock.rotation.set(Math.random(), Math.random(), 0);
       makeShadow(rock);
-      decorGroup.add(rock);
+      g.add(rock);
+      g.position.set(rx, 0, rz);
+      decorGroup.add(g);
+      window.KingdomModels?.attachStatic(g, 'rock', {
+        height: 0.95 + (i % 3) * 0.25,
+        rotationY: i * 1.1,
+        onLoad: mesh => makeShadow(mesh, true, true)
+      });
     });
+
+    // Camp & courtyard props outside main lanes for atmosphere.
+    addPropGlb(decorGroup, 'propTarget', -5.4, -1.6, 1.5, 0.35);
+    addPropGlb(decorGroup, 'propTarget', 5.4, -1.6, 1.5, -0.35);
+    addPropGlb(decorGroup, 'propCart', -18.5, -12.5, 1.55, 0.45);
+    addPropGlb(decorGroup, 'propHay', -16.2, -14.8, 1.15, 0.2);
+    addPropGlb(decorGroup, 'propChest', 4.8, -8.8, 0.68, -0.3);
+    addPropGlb(decorGroup, 'propFirewood', -5.0, -9.2, 0.72, 0.5);
+    addPropGlb(decorGroup, 'propCampfire', 9.2, -10.8, 0.62, 0);
+    addPropGlb(decorGroup, 'propHay', 16.5, -13.2, 1.2, -0.4);
 
     for (let i = 0; i < 40; i++) {
       const bx = (Math.random() - 0.5) * 58;
       const bz = -14 + Math.random() * 52;
       if (Math.abs(bx) < 8 && bz > -10 && bz < 28) continue;
+      const g = new THREE.Group();
       const bush = new THREE.Mesh(new THREE.SphereGeometry(0.42 + Math.random() * 0.28, 10, 8), i % 2 ? MAT.leaf : MAT.leafLight);
-      bush.position.set(bx, 0.32, bz);
+      bush.position.y = 0.32;
       bush.scale.set(1.35, 0.8, 1.15);
       makeShadow(bush, true, false);
-      decorGroup.add(bush);
+      g.add(bush);
       if (i % 2 === 0) {
         const fm = [MAT.flowerP, MAT.flowerY, MAT.flowerW][i % 3];
         for (let f = 0; f < 3; f++) {
           const fl = new THREE.Mesh(new THREE.SphereGeometry(0.1, 6, 5), fm);
-          fl.position.set(bx + (f - 1) * 0.2, 0.55 + Math.random() * 0.1, bz + (Math.random() - 0.5) * 0.25);
-          decorGroup.add(fl);
+          fl.position.set((f - 1) * 0.2, 0.55 + Math.random() * 0.1, (Math.random() - 0.5) * 0.25);
+          g.add(fl);
         }
+      }
+      g.position.set(bx, 0, bz);
+      decorGroup.add(g);
+      if (i % 2 === 0) {
+        window.KingdomModels?.attachStatic(g, 'bush', {
+          height: 0.75 + (i % 3) * 0.18,
+          rotationY: i * 0.9,
+          onLoad: mesh => makeShadow(mesh, true, false)
+        });
       }
     }
 
@@ -505,6 +719,12 @@
     g.rotation.y = (x + z) * 0.3;
     makeShadow(g);
     parent.add(g);
+    const treeVariant = Math.abs(Math.round(x + z)) % 2;
+    const treeKey = roundCanopy ? (treeVariant ? 'treeRound2' : 'treeRound1') : (treeVariant ? 'treeTall2' : 'treeTall1');
+    window.KingdomModels?.attachStatic(g, treeKey, {
+      height: (roundCanopy ? 4.2 : 5.2) * scale,
+      onLoad: mesh => makeShadow(mesh, true, false)
+    });
     return g;
   }
 
@@ -647,7 +867,7 @@
     stackGrp.position.set(0, 1.28, -0.42);
     const stackCoins = [];
     for (let i = 0; i < 24; i++) {
-      const coin = new THREE.Mesh(GEO.coin, MAT.goldCoin);
+      const coin = new THREE.Mesh(GEO.coin, GEO.coinMats);
       coin.position.y = i * 0.11;
       coin.visible = false;
       coin.castShadow = true;
@@ -720,22 +940,17 @@
     });
 
     const stackGrp = new THREE.Group();
-    stackGrp.position.set(0.55, 0.62, -0.36);
-    stackGrp.rotation.z = -0.16;
-    const stackCoins = [];
-    for (let i = 0; i < 24; i++) {
-      const coin = new THREE.Mesh(GEO.coin, MAT.goldCoin);
-      coin.position.y = i * 0.055; coin.visible = false; coin.castShadow = true;
-      coin.scale.setScalar(0.78);
-      stackGrp.add(coin); stackCoins.push(coin);
-    }
+    stackGrp.position.set(0.64, 1.08, -0.38);
+    stackGrp.rotation.z = -0.08;
+    const stack = createCoinStackMesh({ capacity: 2048, spacing: 0.098, coinScale: 1.04, baseY: 0 });
+    stackGrp.add(stack.inst);
     root.add(stackGrp);
     const volleyRing = new THREE.Mesh(new THREE.RingGeometry(3.0, 4.9, 48, 1, -0.72, 1.44), MAT.cyanGlow);
     volleyRing.rotation.x = -Math.PI / 2; volleyRing.position.y = 0.28; volleyRing.visible = false; root.add(volleyRing);
     const volleyArrow = addMesh(root, new THREE.CylinderGeometry(0.025, 0.025, 0.76, 5), MAT.ivory, 0, 1.35, 0.62, 1, 1, 1, -Math.PI / 2);
     volleyArrow.visible = false;
     worldGroup.add(root);
-    return { root, bodyGrp, buffRing, stackGrp, stackCoins, cleaveRing: volleyRing, volleyArrow, halo, shotCd: 0, shotFlash: 0 };
+    return { root, bodyGrp, buffRing, stackGrp, stack, cleaveRing: volleyRing, volleyArrow, halo, shotCd: 0, shotFlash: 0 };
   }
 
   function createKeepMesh(x, z) {
@@ -842,19 +1057,12 @@
     [[-0.9, -0.48], [0.9, -0.48], [-0.9, 0.48], [0.9, 0.48]].forEach(([lx, lz]) => {
       addMesh(tg, new THREE.CylinderGeometry(0.09, 0.11, 0.72, 7), MAT.woodDark, lx, 0.36, lz);
     });
-    const tableCoins = [];
-    for (let i = 0; i < 18; i++) {
-      const c = new THREE.Mesh(GEO.coin, MAT.goldCoin);
-      const col = (i % 3) - 1, row = Math.floor(i / 3);
-      c.position.set(col * 0.56, 0.88 + row * 0.11, 0);
-      c.visible = false;
-      tg.add(c);
-      tableCoins.push(c);
-    }
+    const tableStack = createCoinStackMesh({ capacity: 3600, spacing: 0.095, coinScale: 1.08, baseY: 0.85, grid3: true });
+    tg.add(tableStack.inst);
     tg.position.set(m.tableX, 0, m.tableZ);
     makeShadow(tg);
     worldGroup.add(tg);
-    return { rockGrp: g, tableGrp: tg, tableCoins };
+    return { rockGrp: g, tableGrp: tg, tableStack };
   }
 
   function createBarracksMesh(b) {
@@ -1030,6 +1238,7 @@
     else if (kind === 'giant') decorateWithGlb(g, 'giant');
     else if (kind === 'boss') decorateWithGlb(g, 'boss');
     else if (kind === 'thief') decorateWithGlb(g, 'thief');
+    else if (kind === 'wolf') decorateWithGlb(g, 'wolf');
     worldGroup.add(g);
     return g;
   }
@@ -1098,15 +1307,15 @@
       },
       keep: { x: 0, z: -7.2, hp: 560, maxHp: 560 },
       mines: [
-        { id: 'm1', x: -11.5, z: -16.5, unlocked: true, level: 1, tableX: -7.2, tableZ: -13.8, stored: 14, maxStore: 42, timer: 0, rate: 1.5, miner: false },
-        { id: 'm2', x: 11.5, z: -16.5, unlocked: false, level: 1, tableX: 7.2, tableZ: -13.8, stored: 0, maxStore: 48, timer: 0, rate: 1.3, miner: false }
+        { id: 'm1', x: -11.5, z: -16.5, unlocked: true, level: 1, tableX: -7.2, tableZ: -13.8, stored: 14, maxStore: 220, timer: 0, rate: 1.5, miner: false },
+        { id: 'm2', x: 11.5, z: -16.5, unlocked: false, level: 1, tableX: 7.2, tableZ: -13.8, stored: 0, maxStore: 240, timer: 0, rate: 1.3, miner: false }
       ],
       barracks: [
-        { id: 'b_c', yard: 'center', x: -2.8, z: -5.0, unlocked: false, level: 1, timer: 0, interval: 3.1, mesh: null },
-        { id: 'b_l', yard: 'left',   x: -14,  z: -5.2, unlocked: false, level: 1, timer: 0, interval: 2.8, mesh: null },
-        { id: 'b_r', yard: 'right',  x: 14,   z: -5.2, unlocked: false, level: 1, timer: 0, interval: 2.8, mesh: null },
-        { id: 'b_lf', yard: 'leftFront',  x: -14, z: 8.5, unlocked: false, level: 1, timer: 0, interval: 2.6, mesh: null },
-        { id: 'b_rf', yard: 'rightFront', x: 14,  z: 8.5, unlocked: false, level: 1, timer: 0, interval: 2.6, mesh: null }
+        { id: 'b_c', yard: 'center', x: -2.8, z: -5.0, unlocked: false, level: 1, timer: 0, interval: 4.6, mesh: null },
+        { id: 'b_l', yard: 'left',   x: -14,  z: -5.2, unlocked: false, level: 1, timer: 0, interval: 4.2, mesh: null },
+        { id: 'b_r', yard: 'right',  x: 14,   z: -5.2, unlocked: false, level: 1, timer: 0, interval: 4.2, mesh: null },
+        { id: 'b_lf', yard: 'leftFront',  x: -14, z: 8.5, unlocked: false, level: 1, timer: 0, interval: 3.8, mesh: null },
+        { id: 'b_rf', yard: 'rightFront', x: 14,  z: 8.5, unlocked: false, level: 1, timer: 0, interval: 3.8, mesh: null }
       ],
       towers: [
         { id: 't_cl', yard: 'center', x: -7, z: 3, built: false, type: 'arrow', level: 1, cd: 0, hp: 0, maxHp: 0, mesh: null },
@@ -1232,6 +1441,243 @@
     state.towers.forEach(t => {
       if (t.built) state.blockers.push({ x: t.x, z: t.z, r: 1.05 });
     });
+    rebuildNavFields();
+  }
+
+  // ==================== GRID A* NAVIGATION & SMOOTH CURVED STEERING ====================
+  const NAV = { cell: 0.85, cols: 0, rows: 0, passable: null, passableWide: null };
+
+  function rebuildNavFields() {
+    NAV.cols = Math.ceil((MAP_BOUNDS.maxX - MAP_BOUNDS.minX) / NAV.cell) + 1;
+    NAV.rows = Math.ceil((MAP_BOUNDS.maxZ - MAP_BOUNDS.minZ) / NAV.cell) + 1;
+    NAV.passable = new Uint8Array(NAV.cols * NAV.rows);
+    NAV.passableWide = new Uint8Array(NAV.cols * NAV.rows);
+    for (let cz = 0; cz < NAV.rows; cz++) {
+      for (let cx = 0; cx < NAV.cols; cx++) {
+        const x = MAP_BOUNDS.minX + cx * NAV.cell;
+        const z = MAP_BOUNDS.minZ + cz * NAV.cell;
+        const i = cz * NAV.cols + cx;
+        NAV.passable[i] = hitsSolid(x, z, 0.46) ? 0 : 1;
+        NAV.passableWide[i] = hitsSolid(x, z, 0.7) ? 0 : 1;
+      }
+    }
+  }
+
+  function cellCenter(cx, cz) {
+    return [MAP_BOUNDS.minX + cx * NAV.cell, MAP_BOUNDS.minZ + cz * NAV.cell];
+  }
+
+  function nearestPassableCell(x, z, maxRing = 8, pass = NAV.passable) {
+    const bx = Math.max(0, Math.min(NAV.cols - 1, Math.round((x - MAP_BOUNDS.minX) / NAV.cell)));
+    const bz = Math.max(0, Math.min(NAV.rows - 1, Math.round((z - MAP_BOUNDS.minZ) / NAV.cell)));
+    if (pass[bz * NAV.cols + bx]) return bz * NAV.cols + bx;
+    for (let r = 1; r <= maxRing; r++) {
+      let best = -1, bestD = Infinity;
+      for (let dz = -r; dz <= r; dz++) {
+        for (let dx = -r; dx <= r; dx++) {
+          if (Math.abs(dx) !== r && Math.abs(dz) !== r) continue;
+          const cx = bx + dx, cz = bz + dz;
+          if (cx < 0 || cx >= NAV.cols || cz < 0 || cz >= NAV.rows) continue;
+          const idx = cz * NAV.cols + cx;
+          if (!pass[idx]) continue;
+          const [wx, wz] = cellCenter(cx, cz);
+          const d = Math.hypot(wx - x, wz - z);
+          if (d < bestD) { bestD = d; best = idx; }
+        }
+      }
+      if (best >= 0) return best;
+    }
+    return bz * NAV.cols + bx;
+  }
+
+  function canPassStraight(x1, z1, x2, z2, radius) {
+    const d = Math.hypot(x2 - x1, z2 - z1);
+    const steps = Math.max(1, Math.ceil(d / 0.4));
+    for (let i = 1; i <= steps; i++) {
+      const t = i / steps;
+      if (hitsSolid(x1 + (x2 - x1) * t, z1 + (z2 - z1) * t, radius)) return false;
+    }
+    return true;
+  }
+
+  function findPathAStar(sx, sz, gx, gz, radius) {
+    const { cols, rows } = NAV;
+    const pass = radius > 0.5 ? NAV.passableWide : NAV.passable;
+    const start = nearestPassableCell(sx, sz, 6, pass);
+    const goal = nearestPassableCell(gx, gz, 10, pass);
+    if (start === goal) return [[gx, gz]];
+
+    const size = cols * rows;
+    const gScore = new Float32Array(size).fill(Infinity);
+    const closed = new Uint8Array(size);
+    const cameFrom = new Int32Array(size).fill(-1);
+    const heapF = [], heapI = [];
+    const gxIdx = goal % cols, gzIdx = (goal / cols) | 0;
+    const heur = (i) => {
+      const dx = Math.abs((i % cols) - gxIdx), dz = Math.abs(((i / cols) | 0) - gzIdx);
+      return Math.max(dx, dz) + 0.4142 * Math.min(dx, dz);
+    };
+    const pushHeap = (f, i) => {
+      let k = heapF.length;
+      heapF.push(f); heapI.push(i);
+      while (k > 0) {
+        const p = (k - 1) >> 1;
+        if (heapF[p] <= heapF[k]) break;
+        const tf = heapF[p]; heapF[p] = heapF[k]; heapF[k] = tf;
+        const ti = heapI[p]; heapI[p] = heapI[k]; heapI[k] = ti;
+        k = p;
+      }
+    };
+    const popHeap = () => {
+      const top = heapI[0], ld = heapF.pop(), li = heapI.pop();
+      if (heapF.length) {
+        heapF[0] = ld; heapI[0] = li;
+        let k = 0;
+        while (true) {
+          const l = k * 2 + 1, r = l + 1;
+          let m = k;
+          if (l < heapF.length && heapF[l] < heapF[m]) m = l;
+          if (r < heapF.length && heapF[r] < heapF[m]) m = r;
+          if (m === k) break;
+          const tf = heapF[m]; heapF[m] = heapF[k]; heapF[k] = tf;
+          const ti = heapI[m]; heapI[m] = heapI[k]; heapI[k] = ti;
+          k = m;
+        }
+      }
+      return top;
+    };
+
+    gScore[start] = 0;
+    pushHeap(heur(start), start);
+    const dirs = [[1, 0, 1], [-1, 0, 1], [0, 1, 1], [0, -1, 1], [1, 1, 1.4142], [-1, 1, 1.4142], [1, -1, 1.4142], [-1, -1, 1.4142]];
+    let found = false, expansions = 0;
+
+    while (heapF.length && expansions < 6500) {
+      const cur = popHeap();
+      if (closed[cur]) continue;
+      closed[cur] = 1;
+      expansions++;
+      if (cur === goal) { found = true; break; }
+      const cx = cur % cols, cz = (cur / cols) | 0;
+      for (let n = 0; n < 8; n++) {
+        const nx = cx + dirs[n][0], nz = cz + dirs[n][1];
+        if (nx < 0 || nx >= cols || nz < 0 || nz >= rows) continue;
+        const nidx = nz * cols + nx;
+        if (!pass[nidx] || closed[nidx]) continue;
+        if (n >= 4 && (!pass[cz * cols + nx] || !pass[nz * cols + cx])) continue;
+        const ng = gScore[cur] + dirs[n][2];
+        if (ng < gScore[nidx] - 1e-4) {
+          gScore[nidx] = ng;
+          cameFrom[nidx] = cur;
+          pushHeap(ng + heur(nidx), nidx);
+        }
+      }
+    }
+
+    const cells = [];
+    let node = found ? goal : (cameFrom[goal] >= 0 ? goal : start);
+    if (!found) {
+      // Fall back to best partially explored node closest to goal
+      let bestNode = start, bestScore = Infinity;
+      for (let i = 0; i < size; i++) {
+        if (closed[i] && gScore[i] < Infinity) {
+          const s = heur(i) + gScore[i] * 0.25;
+          if (s < bestScore) { bestScore = s; bestNode = i; }
+        }
+      }
+      node = bestNode;
+    }
+    while (node !== -1 && node !== start) {
+      cells.push(node);
+      node = cameFrom[node];
+    }
+    cells.reverse();
+    const pts = cells.map(idx => cellCenter(idx % cols, (idx / cols) | 0));
+    if (found) pts.push([gx, gz]);
+    return pts;
+  }
+
+  function smoothWaypoints(sx, sz, pts, radius) {
+    if (!pts.length) return pts;
+    const out = [];
+    let cx = sx, cz = sz, idx = 0;
+    let guard = 0;
+    while (idx < pts.length && guard++ < 80) {
+      let best = idx;
+      const maxLook = Math.min(pts.length - 1, idx + 12);
+      for (let i = idx; i <= maxLook; i++) {
+        const [px, pz] = pts[i];
+        if (canPassStraight(cx, cz, px, pz, radius)) best = i;
+      }
+      out.push(pts[best]);
+      cx = pts[best][0]; cz = pts[best][1];
+      idx = best + 1;
+    }
+    return out;
+  }
+
+  function navigateUnit(ent, tx, tz, spd, dt, radius, mesh, curveAmp = 0) {
+    const distGoal = Math.hypot(tx - ent.x, tz - ent.z);
+    if (distGoal < 0.05) return;
+
+    // Short-range line-of-sight check throttled to every 0.15s; direct pursuit when clear.
+    ent.losTimer = (ent.losTimer ?? 0) - dt;
+    if (ent.losTimer <= 0) {
+      ent.losTimer = 0.15;
+      ent.losOk = distGoal < 7.5 && canPassStraight(ent.x, ent.z, tx, tz, radius);
+    }
+
+    let wx = tx, wz = tz;
+    if (!ent.losOk) {
+      ent.navTimer = (ent.navTimer ?? 0) - dt;
+      const goalShift = Math.hypot(tx - (ent.navGoalX ?? 9999), tz - (ent.navGoalZ ?? 9999));
+      const pathDone = !ent.navPath || ent.navIdx >= ent.navPath.length;
+      if (ent.navTimer <= 0 || goalShift > 3.0 || (pathDone && distGoal > 1.6)) {
+        const raw = findPathAStar(ent.x, ent.z, tx, tz, radius);
+        ent.navPath = smoothWaypoints(ent.x, ent.z, raw, radius);
+        ent.navIdx = 0;
+        ent.navGoalX = tx; ent.navGoalZ = tz;
+        ent.navTimer = 1.0 + Math.random() * 0.7;
+      }
+      if (ent.navPath && ent.navIdx < ent.navPath.length) {
+        wx = ent.navPath[ent.navIdx][0]; wz = ent.navPath[ent.navIdx][1];
+        while (Math.hypot(wx - ent.x, wz - ent.z) < 0.5 && ent.navIdx < ent.navPath.length - 1) {
+          ent.navIdx++;
+          wx = ent.navPath[ent.navIdx][0]; wz = ent.navPath[ent.navIdx][1];
+        }
+      }
+    }
+
+    let dx = wx - ent.x, dz = wz - ent.z;
+    const d = Math.hypot(dx, dz);
+    if (d < 0.02) return;
+    dx /= d; dz /= d;
+
+    const step = Math.min(spd * dt, Math.max(d, 0.01));
+    // Gentle curve only on steps that stay clear of walls, so units weave without ever pushing into fences.
+    if (curveAmp > 0 && d > 1.4) {
+      const wave = Math.sin(state.time * 1.1 + (ent.curvePhase || 0) + ent.z * 0.16) * curveAmp;
+      const cdx = dx - dz * wave, cdz = dz + dx * wave;
+      const cl = Math.hypot(cdx, cdz) || 1;
+      const mx = (cdx / cl) * step, mz = (cdz / cl) * step;
+      if (!hitsSolid(ent.x + mx, ent.z + mz, radius)) {
+        dx = cdx / cl; dz = cdz / cl;
+      }
+    }
+
+    const ox = ent.x, oz = ent.z;
+    moveWithCollision(ent, dx * step, dz * step, radius);
+    const moved = Math.hypot(ent.x - ox, ent.z - oz);
+    if (mesh && moved > 1e-5) mesh.rotation.y = Math.atan2(ent.x - ox, ent.z - oz);
+
+    ent.stuckAcc = (ent.stuckAcc || 0) + moved;
+    ent.stuckClock = (ent.stuckClock || 0) + dt;
+    if (ent.stuckClock >= 0.6) {
+      if (ent.stuckAcc < spd * ent.stuckClock * 0.2) {
+        ent.navTimer = 0; ent.navPath = null; ent.losTimer = 0;
+      }
+      ent.stuckAcc = 0; ent.stuckClock = 0;
+    }
   }
 
   function hitsSolid(x, z, radius) {
@@ -1239,18 +1685,19 @@
     if (z - radius < MAP_BOUNDS.minZ || z + radius > MAP_BOUNDS.maxZ) return true;
     for (let i = 0; i < state.blockers.length; i++) {
       const b = state.blockers[i];
-      if (Math.hypot(x - b.x, z - b.z) < radius + b.r) return true;
+      const dx = x - b.x, dz = z - b.z, r = radius + b.r;
+      if (dx * dx + dz * dz < r * r) return true;
     }
-    const need = radius + FENCE_HALF;
+    const need = radius + FENCE_HALF, need2 = need * need;
     for (let i = 0; i < state.walls.length; i++) {
       const w = state.walls[i];
       const dx = w.x2 - w.x1, dz = w.z2 - w.z1;
       const len2 = dx * dx + dz * dz;
       if (len2 < 1e-8) continue;
       let t = ((x - w.x1) * dx + (z - w.z1) * dz) / len2;
-      t = Math.max(0, Math.min(1, t));
-      const cx = w.x1 + dx * t, cz = w.z1 + dz * t;
-      if (Math.hypot(x - cx, z - cz) < need) return true;
+      t = t < 0 ? 0 : t > 1 ? 1 : t;
+      const cx = w.x1 + dx * t - x, cz = w.z1 + dz * t - z;
+      if (cx * cx + cz * cz < need2) return true;
     }
     return false;
   }
@@ -1311,6 +1758,19 @@
     if (dz !== 0 && !hitsSolid(ent.x, ent.z + dz, radius)) {
       ent.z += dz;
       moved = true;
+    }
+    if (!moved) {
+      // Tangential fallback to slide around rounded building corners instead of wedging head-on.
+      const options = [[-dz, dx], [dz, -dx]];
+      options.sort((a, b) => (a[0] * dx + a[1] * dz < b[0] * dx + b[1] * dz ? 1 : -1));
+      for (const [ox, oz] of options) {
+        const l = Math.hypot(ox, oz) || 1;
+        const tx = (ox / l) * Math.hypot(dx, dz), tz = (oz / l) * Math.hypot(dx, dz);
+        if (!hitsSolid(ent.x + tx, ent.z + tz, radius)) {
+          ent.x += tx; ent.z += tz;
+          return true;
+        }
+      }
     }
     return moved;
   }
@@ -1454,7 +1914,7 @@
     h.gfx.cleaveRing.rotation.z = h.rotY - Math.PI / 2;
     h.gfx.cleaveRing.visible = true;
     window.KingdomModels?.action(h.gfx.bodyGrp, 'volley');
-    playTone(620, 0.11, 'triangle', 0.07, 280);
+    SFX.volley();
     const fx = Math.sin(h.rotY), fz = Math.cos(h.rotY);
     for (let i = -2; i <= 2; i++) {
       const ang = h.rotY + i * 0.22;
@@ -1479,7 +1939,7 @@
   function triggerHorn() {
     if (state.over || state.hero.hornCd > 0) return;
     state.hero.hornCd = state.hero.hornMaxCd; state.hero.buffTimer = 6.5;
-    playTone(392, 0.35, 'triangle', 0.08, 120);
+    SFX.horn();
     showBanner('全军鼓舞：攻速与移速提升', 2.0);
   }
 
@@ -1501,7 +1961,7 @@
       btn.onclick = ev => {
         ev.stopPropagation();
         if (state.hero.gold < o.cost) {
-          playTone(130, 0.14, 'square', 0.05);
+          SFX.error();
           showBanner(`金币不足！需要 ${o.cost}`, 1.3);
           return;
         }
@@ -1510,7 +1970,7 @@
         if (o.type === 'bunker') { tower.maxHp = 450; tower.hp = 450; }
         createTowerMesh(tower);
         spawnDust3D(tower.x, tower.z, 10);
-        playTone(580, 0.25, 'triangle', 0.08, 220);
+        SFX.build();
         closeTowerChoice();
         rebuildPads();
       };
@@ -1547,6 +2007,7 @@
   function startNextWave() {
     state.wave++;
     state.waveState = 'combat';
+    SFX.waveStart();
     const w = state.wave, q = [];
     for (let i = 0; i < 5 + w * 3; i++) q.push('grunt');
     if (w >= 2) for (let i = 0; i < Math.floor(w / 2) + 1; i++) q.push('wolf');
@@ -1565,9 +2026,12 @@
   function spawnEnemy(kind) {
     const lane = pickSpawnLane(kind);
     const portal = PORTALS[lane];
-    const x = portal.x + (Math.random() - 0.5) * 1.6;
-    const z = portal.z + (Math.random() - 0.5) * 0.8;
-    const laneX = lane === 'left' ? -14 : lane === 'right' ? 14 : (Math.random() - 0.5) * 1.6;
+    const x = portal.x + (Math.random() - 0.5) * 4.0;
+    const z = portal.z + (Math.random() - 0.5) * 2.2;
+    const laneX = lane === 'left' ? -14 : lane === 'right' ? 14 : (Math.random() - 0.5) * 5.0;
+    // Flank units (wolf/thief) arc around the outer approaches instead of charging straight up the road.
+    const flankSign = Math.random() < 0.5 ? -1 : 1;
+    const curvePhase = Math.random() * Math.PI * 2;
     const wS = 1 + (state.wave - 1) * 0.14;
     const cfg = {
       grunt: { hp: 38 * wS, spd: 2.6, dmg: 8,  rng: 1.0, rate: 0.9, rew: 6,   elite: false },
@@ -1580,19 +2044,38 @@
       kind, lane, laneX, x, z, hp: cfg.hp, maxHp: cfg.hp, speed: cfg.spd, dmg: cfg.dmg,
       range: cfg.rng, atkRate: cfg.rate, reward: cfg.rew, elite: cfg.elite,
       cd: 0, flash: 0, chill: 0, laneOffset: laneX,
+      curvePhase,
+      curveAmp: kind === 'boss' ? 0.2 : 0.45,
+      flankSide: flankSign,
+      flankStage: (kind === 'thief' || kind === 'wolf') ? 0 : (Math.random() < 0.3 ? 0 : 2),
+      flankOutX: flankSign * (19 + Math.random() * 4),
+      flankOutZ: 21 + Math.random() * 3,
+      flankArcX: flankSign * (11 + Math.random() * 4),
+      flankArcZ: 7 + Math.random() * 4,
       mesh: createUnitMesh(kind, false)
     });
   }
 
+  const MAX_ALLIES = 24;
   function spawnAlly(b) {
-    const hp = 52 + (b.level - 1) * 24;
-    const flank = b.yard === 'left' || b.yard === 'leftFront' ? -12
-      : b.yard === 'right' || b.yard === 'rightFront' ? 12
-      : (Math.random() - 0.5) * 1.2;
+    const hp = 65 + (b.level - 1) * 35;
+    let laneKey = 'center';
+    if (b.yard === 'left' || b.yard === 'leftFront') laneKey = 'left';
+    else if (b.yard === 'right' || b.yard === 'rightFront') laneKey = 'right';
+    else {
+      const r = Math.random();
+      laneKey = r < 0.55 ? 'center' : r < 0.78 ? 'left' : 'right';
+    }
+    const baseX = laneKey === 'left' ? -14 : laneKey === 'right' ? 14 : 0;
+    const rallyX = baseX + (Math.random() - 0.5) * 11.0;
+    const rallyZ = 9 + Math.random() * 9.0;
     state.allies.push({
-      x: b.x + (Math.random() - 0.5) * 0.6, z: b.z + 1.1,
-      hp, maxHp: hp, dmg: 14 + (b.level - 1) * 6, speed: 4.5, cd: 0, flash: 0,
-      laneOffset: flank, yard: b.yard, stage: b.yard === 'center' ? 1 : 0,
+      barracksId: b.id,
+      x: b.x + (Math.random() - 0.5) * 0.8, z: b.z + 1.2,
+      hp, maxHp: hp, dmg: 16 + (b.level - 1) * 9, speed: 4.5, cd: 0, flash: 0,
+      laneOffset: rallyX, yard: b.yard, laneKey, rallyX, rallyZ,
+      patrolX: rallyX, patrolZ: rallyZ, patrolTimer: 1 + Math.random() * 3,
+      curvePhase: Math.random() * Math.PI * 2,
       mesh: createUnitMesh('ally', true)
     });
   }
@@ -1603,12 +2086,12 @@
       en.dead = true; state.kills++;
       window.KingdomModels?.retire(en.mesh);
       worldGroup.remove(en.mesh);
-      playTone(300, 0.08, 'triangle', 0.03, -80);
+      SFX.kill();
       const cnt = Math.min(7, Math.max(1, Math.ceil(en.reward / 6)));
       const each = Math.ceil(en.reward / cnt);
       for (let i = 0; i < cnt; i++) {
         const a = Math.random() * Math.PI * 2, d = 0.3 + Math.random() * 1.1;
-        const cm = new THREE.Mesh(GEO.coin, MAT.goldCoin);
+        const cm = new THREE.Mesh(GEO.coin, GEO.coinMats);
         const cx = en.x + Math.cos(a) * d, cz = en.z + Math.sin(a) * d;
         cm.position.set(cx, 0.25, cz); cm.castShadow = true;
         worldGroup.add(cm);
@@ -1628,7 +2111,7 @@
   }
 
   function spawnFlyingCoin3D(sx, sy, sz, tx, ty, tz, followHero = false) {
-    const m = new THREE.Mesh(GEO.coin, MAT.goldCoin);
+    const m = new THREE.Mesh(GEO.coin, GEO.coinMats);
     m.position.set(sx, sy, sz);
     worldGroup.add(m);
     state.flyingCoins.push({ sx, sy, sz, tx, ty, tz, t: 0, dur: 0.22, followHero, mesh: m });
@@ -1695,14 +2178,16 @@
       h.gfx.bodyGrp.position.y = ilen > 0.05 ? Math.abs(Math.sin(h.anim)) * 0.09 : Math.sin(state.time * 2) * 0.018;
     }
     h.gfx.volleyArrow.visible = h.cleaveFlash > 0;
-    h.gfx.stackGrp.position.set(0.55, 0.62 + h.gfx.bodyGrp.position.y, -0.36);
+    h.gfx.stackGrp.position.set(0.64, 1.08 + h.gfx.bodyGrp.position.y, -0.38);
 
-    const visCoins = Math.min(14, Math.ceil(h.gold / 12));
-    h.gfx.stackCoins.forEach((c, idx) => { c.visible = idx < visCoins; });
+    // Keep stacking taller with every bit of gold (no cap); height follows count, sway scales gently and stays bounded.
+    const visCoins = Math.ceil(h.gold / 3);
+    h.gfx.stack.sync(visCoins);
     h.lagX += (-h.vx * 0.02 - h.lagX) * Math.min(1, dt * 10);
     h.lagZ += (-h.vz * 0.02 - h.lagZ) * Math.min(1, dt * 10);
-    h.gfx.stackGrp.rotation.z = -h.lagX;
-    h.gfx.stackGrp.rotation.x = h.lagZ;
+    const swayMul = Math.min(5.5, 1 + Math.sqrt(visCoins) * 0.12);
+    h.gfx.stackGrp.rotation.z = -0.08 - h.lagX * swayMul;
+    h.gfx.stackGrp.rotation.x = h.lagZ * swayMul;
 
     // Lush isometric-ish camera — show sky + courtyard depth
     state.camera.x += (h.x - state.camera.x) * Math.min(1, dt * 6.5);
@@ -1730,7 +2215,7 @@
         arrow.position.set(h.x, 1.65, h.z);
         worldGroup.add(arrow);
         state.projectiles.push({ kind: glbArrow ? 'hero-arrow-glb' : 'hero-arrow', x: h.x, y: 1.65, z: h.z, tx: target.x, tz: target.z, target, speed: 25, dmg: 22, mesh: arrow });
-        playTone(760, 0.045, 'triangle', 0.025, -130);
+        SFX.shoot();
       }
     }
 
@@ -1740,15 +2225,15 @@
       const iv = Math.max(0.55, m.rate - (m.level - 1) * 0.32);
       if (m.timer >= iv) {
         m.timer = 0;
-        if (m.stored < m.maxStore + (m.level - 1) * 20) m.stored += 4 + (m.level - 1) * 3;
+        if (m.stored < m.maxStore + (m.level - 1) * 120) m.stored += 4 + (m.level - 1) * 3;
       }
-      const visT = Math.min(18, Math.ceil(m.stored / 3));
-      m.gfx.tableCoins.forEach((c, idx) => { c.visible = idx < visT; });
+      // 1 stored gold = 1 coin on the table; stacks keep climbing without a visual cap.
+      m.gfx.tableStack.sync(m.stored);
 
       if (m.stored > 0 && Math.hypot(h.x - m.tableX, h.z - m.tableZ) < 2.5) {
         const take = Math.min(m.stored, Math.max(2, Math.ceil(m.stored * 0.35)));
         m.stored -= take; h.gold += take; state.totalGoldEarned += take;
-        playTone(880 + Math.random() * 120, 0.08, 'sine', 0.04, 180);
+        SFX.coin(1);
         spawnFlyingCoin3D(m.tableX, 1.0, m.tableZ, h.x, 1.3, h.z, true);
       }
     });
@@ -1756,20 +2241,21 @@
     for (let i = state.coins.length - 1; i >= 0; i--) {
       const c = state.coins[i];
       c.pop = Math.max(0, c.pop - dt * 4);
-      c.mesh.rotation.y += dt * 4;
+      c.mesh.rotation.y += dt * 3.2;
+      c.mesh.rotation.x = 0.5 + Math.sin(state.time * 2.5 + i) * 0.12;
       const d = Math.hypot(h.x - c.x, h.z - c.z);
       if (d < 3.4) {
         c.x += ((h.x - c.x) / Math.max(0.01, d)) * 16 * dt;
         c.z += ((h.z - c.z) / Math.max(0.01, d)) * 16 * dt;
         if (d < 0.9) {
           h.gold += c.val; state.totalGoldEarned += c.val;
-          playTone(940 + Math.random() * 140, 0.07, 'sine', 0.035, 160);
+          SFX.coin(0);
           worldGroup.remove(c.mesh);
           state.coins.splice(i, 1);
           continue;
         }
       }
-      c.mesh.position.set(c.x, 0.22 + c.pop * 0.5, c.z);
+      c.mesh.position.set(c.x, 0.28 + c.pop * 0.5, c.z);
     }
 
     state.workers.forEach(w => {
@@ -1822,7 +2308,7 @@
               const step = Math.min(need, h.gold, Math.floor(p.spendAcc));
               if (step > 0) {
                 p.spendAcc -= step; h.gold -= step; p.paid += step;
-                playTone(520 + (p.paid / p.cost) * 300, 0.06, 'sine', 0.03);
+                SFX.pay(p.paid / p.cost);
                 spawnFlyingCoin3D(h.x, 1.4, h.z, p.x, 0.2, p.z, false);
                 const remStr = String(Math.max(0, p.cost - p.paid));
                 if (remStr !== p.lastShownCost) {
@@ -1845,8 +2331,18 @@
 
     state.barracks.forEach(b => {
       if (!b.unlocked) return;
-      b.timer += dt * (h.buffTimer > 0 ? 1.45 : 1);
-      if (b.timer >= b.interval) { b.timer = 0; if (state.allies.length < 48) spawnAlly(b); }
+      b.timer += dt * (h.buffTimer > 0 ? 1.3 : 1);
+      if (b.timer >= b.interval) {
+        let owned = 0;
+        for (let i = 0; i < state.allies.length; i++) if (state.allies[i].barracksId === b.id) owned++;
+        const perBarracksCap = 6 + (b.level - 1) * 2;
+        if (state.allies.length >= MAX_ALLIES || owned >= perBarracksCap) {
+          b.timer = b.interval; // 编制已满，暂不继续刷兵；有空缺时立即补充
+        } else {
+          b.timer = 0;
+          spawnAlly(b);
+        }
+      }
     });
 
     if (state.waveState === 'prep') {
@@ -1861,6 +2357,7 @@
         else {
           state.waveState = 'prep'; state.waveTimer = 8;
           state.towers.forEach(t => { if (t.built && t.type === 'bunker') t.hp = t.maxHp; });
+          SFX.waveClear();
           showBanner(`第 ${state.wave} 波已击退，整备领地`, 2.2);
         }
       }
@@ -1898,10 +2395,11 @@
       const dist = Math.hypot(dx, dy, dz);
       if (dist < 0.6) {
         if (pr.kind === 'cannon') {
-          playTone(110, 0.16, 'sawtooth', 0.05, -50);
+          SFX.cannon();
           spawnDust3D(pr.tx, pr.tz, 6);
           state.enemies.forEach(en => { if (Math.hypot(en.x - pr.tx, en.z - pr.tz) <= 3.0) damageEnemy(en, pr.dmg); });
         } else if (pr.kind === 'ice') {
+          SFX.ice();
           state.enemies.forEach(en => { if (Math.hypot(en.x - pr.tx, en.z - pr.tz) <= 3.1) { damageEnemy(en, pr.dmg); en.chill = 2.4; } });
           const ring = new THREE.Mesh(GEO.ring, MAT.iceShard);
           ring.position.set(pr.tx, 0.15, pr.tz); ring.scale.setScalar(2.8);
@@ -1909,6 +2407,7 @@
           state.particles.push({ x: pr.tx, y: 0.15, z: pr.tz, vx: 0, vy: 0, vz: 0, life: 0.25, maxLife: 0.25, mesh: ring, staticRing: true });
         } else if (pr.target && !pr.target.dead) {
           damageEnemy(pr.target, pr.dmg);
+          SFX.hit();
         }
         worldGroup.remove(pr.mesh);
         state.projectiles.splice(i, 1);
@@ -1941,15 +2440,19 @@
             window.KingdomModels?.action(a.mesh, '1H_Melee_Attack_Chop');
             damageEnemy(target, a.dmg);
           }
-        } else moveTowardsXZ(a, target.x, target.z, spd, dt, a.mesh);
+        } else navigateUnit(a, target.x, target.z, spd, dt, 0.42, a.mesh, 0.35);
+      } else if (Math.hypot(a.rallyX - a.x, a.rallyZ - a.z) > 1.8) {
+        navigateUnit(a, a.rallyX, a.rallyZ, spd, dt, 0.42, a.mesh, 0.4);
       } else {
-        if (a.stage === 0) {
-          moveTowardsXZ(a, a.laneOffset, 0.2, spd, dt, a.mesh);
-          if (Math.hypot(a.laneOffset - a.x, 0.2 - a.z) < 0.8) a.stage = 1;
-        } else {
-          const forward = state.yards.leftFront.unlocked || state.yards.rightFront.unlocked || state.yards.front.unlocked;
-          const patZ = forward ? 18 : 7.5;
-          if (a.z < patZ) moveTowardsXZ(a, a.laneOffset, patZ, spd, dt, a.mesh);
+        a.patrolTimer -= dt;
+        if (a.patrolTimer <= 0) {
+          a.patrolTimer = 2.5 + Math.random() * 3.5;
+          const baseX = a.laneKey === 'left' ? -14 : a.laneKey === 'right' ? 14 : 0;
+          a.patrolX = baseX + (Math.random() - 0.5) * 11;
+          a.patrolZ = 10 + Math.random() * 9;
+        }
+        if (Math.hypot(a.patrolX - a.x, a.patrolZ - a.z) > 1.0) {
+          navigateUnit(a, a.patrolX, a.patrolZ, spd * 0.65, dt, 0.42, a.mesh, 0.4);
         }
       }
       a.mesh.position.set(a.x, 0, a.z);
@@ -1998,13 +2501,21 @@
           else { state.keep.hp -= en.dmg; if (state.keep.hp <= 0) { state.keep.hp = 0; endGame(false); } }
         }
       } else {
-        let tx = target.x, tz = target.z;
+        const r = unitRadius(en);
         if (tType === 'keep') {
-          if (en.z > 20) { tx = en.laneX; tz = 20; }
-          else if (en.z > 8) { tx = en.laneX * 0.65; tz = 8; }
-          else { tx = en.laneX * 0.2; tz = state.keep.z; }
+          // Curved flanking stages: sweep outward first, then arc through side approaches to the keep.
+          if (en.flankStage === 0) {
+            navigateUnit(en, en.flankOutX, en.flankOutZ, spd, dt, r, en.mesh, en.curveAmp);
+            if (Math.hypot(en.flankOutX - en.x, en.flankOutZ - en.z) < 2.5 || en.z < 23) en.flankStage = 1;
+          } else if (en.flankStage === 1) {
+            navigateUnit(en, en.flankArcX, en.flankArcZ, spd, dt, r, en.mesh, en.curveAmp);
+            if (Math.hypot(en.flankArcX - en.x, en.flankArcZ - en.z) < 2.2) en.flankStage = 2;
+          } else {
+            navigateUnit(en, state.keep.x, state.keep.z, spd, dt, r, en.mesh, en.curveAmp || 0.35);
+          }
+        } else {
+          navigateUnit(en, target.x, target.z, spd, dt, r, en.mesh, 0.25);
         }
-        moveTowardsXZ(en, tx, tz, spd, dt, en.mesh);
       }
       en.mesh.position.set(en.x, 0, en.z);
       window.KingdomModels?.update(en.mesh, dt, Math.hypot(en.x - prevX, en.z - prevZ) > 0.001);
@@ -2051,6 +2562,7 @@
         fc.sy + (fc.ty - fc.sy) * u + Math.sin(u * Math.PI) * 1.4,
         fc.sz + (fc.tz - fc.sz) * u
       );
+      fc.mesh.rotation.set(0.7, fc.t * 22, 0.25);
       if (u >= 1) { worldGroup.remove(fc.mesh); state.flyingCoins.splice(i, 1); }
     }
 
@@ -2062,7 +2574,7 @@
     moveTowardsXZ(w, h.x, h.z, 6.5, dt);
     if (Math.hypot(h.x - w.x, h.z - w.z) < 1.2 && w.gold > 0) {
       h.gold += w.gold; state.totalGoldEarned += w.gold; w.gold = 0;
-      playTone(900, 0.08, 'sine', 0.04, 150);
+      SFX.coin(1);
     }
   }
 
@@ -2084,14 +2596,14 @@
   }
 
   function completePad(p) {
-    playTone(520, 0.25, 'triangle', 0.09, 260);
+    SFX.build();
     spawnDust3D(p.x, p.z, 10);
     if (p.kind === 'barracks') {
       p.target.unlocked = true; p.target.timer = p.target.interval - 0.3;
       p.target.mesh = createBarracksMesh(p.target);
       rebuildColliders();
     } else if (p.kind === 'barracks_up') {
-      p.target.level++; p.target.interval = Math.max(1.8, p.target.interval - 0.45);
+      p.target.level++; p.target.interval = Math.max(2.6, p.target.interval - 0.35);
     } else if (p.kind === 'mine_unlock') {
       p.target.unlocked = true; p.target.stored = 10;
       p.target.gfx.rockGrp.visible = true; p.target.gfx.tableGrp.visible = true;
@@ -2129,6 +2641,7 @@
 
   function endGame(win) {
     state.over = true; closeTowerChoice();
+    if (win) SFX.victory(); else SFX.defeat();
     modalTitle.textContent = win ? '金甲王国大获全胜' : '主城陷落';
     modalTitle.style.color = win ? '#edcb78' : '#f08a7f';
     modalCrest.innerHTML = iconSvg(win ? 'crown' : 'shield');
