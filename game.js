@@ -381,9 +381,21 @@
     sphere1: new THREE.SphereGeometry(0.5, 12, 10),
     cone1: new THREE.ConeGeometry(0.8, 1.2, 8),
     cyl1: new THREE.CylinderGeometry(0.5, 0.5, 1, 12),
-    ring: new THREE.RingGeometry(0.75, 1.0, 32)
+    ring: new THREE.RingGeometry(0.75, 1.0, 32),
+    projArrow: new THREE.BoxGeometry(0.11, 0.11, 0.55),
+    projBall: new THREE.SphereGeometry(0.22, 8, 6),
+    projIce: new THREE.OctahedronGeometry(0.26),
+    heroArrow: new THREE.CylinderGeometry(0.035, 0.035, 0.72, 5),
+    corpseBox: new THREE.BoxGeometry(0.7, 0.2, 0.9)
   };
   GEO.coinMats = [MAT.goldCoinRim, MAT.goldCoin, MAT.goldCoin];
+  const SHARED_GEOS = new Set(Object.values(GEO).filter(v => v && v.isBufferGeometry));
+  // Dispose non-shared geometries when rebuilding procedural meshes (never dispose shared GEO/GLB geometries).
+  function disposeTreeGeometries(root) {
+    root?.traverse(node => {
+      if (node.isMesh && node.geometry && !SHARED_GEOS.has(node.geometry)) node.geometry.dispose();
+    });
+  }
 
   // Uncapped coin stacking via InstancedMesh (1 draw call per stack, thousands of coins).
   // Beyond instance capacity, each rendered layer scales its thickness so total height still tracks count.
@@ -1226,7 +1238,7 @@
   }
 
   function createTowerMesh(t) {
-    if (t.mesh) worldGroup.remove(t.mesh);
+    if (t.mesh) { worldGroup.remove(t.mesh); disposeTreeGeometries(t.mesh); }
     const level = Math.max(1, Math.min(5, t.level || 1));
     const b = towerBoosts(t);
     const type = t.type || 'arrow';
@@ -1443,6 +1455,7 @@
       aura.rotation.x = -Math.PI / 2;
       aura.position.y = 0.06;
       aura.userData.baseMaterial = auraMat;
+      aura.userData.isUiRing = true;
       g.add(aura);
       g.userData.aura = aura;
     }
@@ -1615,7 +1628,7 @@
   function ensureFenceRecord(key, x1, z1, x2, z2) {
     let f = state.fences.get(key);
     if (!f) {
-      f = { id: key, x1, z1, x2, z2, gap: true, level: 1, hp: fenceMaxHpForLevel(1), maxHp: fenceMaxHpForLevel(1), broken: false, midX: (x1 + x2) / 2, midZ: (z1 + z2) / 2, repairCd: 0 };
+      f = { id: key, x: (x1 + x2) / 2, z: (z1 + z2) / 2, x1, z1, x2, z2, gap: true, level: 1, hp: fenceMaxHpForLevel(1), maxHp: fenceMaxHpForLevel(1), broken: false, midX: (x1 + x2) / 2, midZ: (z1 + z2) / 2, repairCd: 0 };
       state.fences.set(key, f);
     }
     return f;
@@ -1665,7 +1678,7 @@
   }
 
   function syncCourtyardFences() {
-    if (state.fenceGroup) worldGroup.remove(state.fenceGroup);
+    if (state.fenceGroup) { worldGroup.remove(state.fenceGroup); disposeTreeGeometries(state.fenceGroup); }
     state.fenceGroup = new THREE.Group();
     const prevWG = worldGroup;
     worldGroup = state.fenceGroup;
@@ -1834,7 +1847,7 @@
     const dirs = [[1, 0, 1], [-1, 0, 1], [0, 1, 1], [0, -1, 1], [1, 1, 1.4142], [-1, 1, 1.4142], [1, -1, 1.4142], [-1, -1, 1.4142]];
     let found = false, expansions = 0;
 
-    while (heapF.length && expansions < 6500) {
+    while (heapF.length && expansions < 2800) {
       const cur = popHeap();
       if (closed[cur]) continue;
       closed[cur] = 1;
@@ -1899,6 +1912,7 @@
   }
 
   function navigateUnit(ent, tx, tz, spd, dt, radius, mesh, curveAmp = 0) {
+    if (!Number.isFinite(ent.x) || !Number.isFinite(ent.z) || !Number.isFinite(tx) || !Number.isFinite(tz)) return;
     const passGate = !!ent.canPassGate;
     const distGoal = Math.hypot(tx - ent.x, tz - ent.z);
     if (distGoal < 0.05) return;
@@ -1915,8 +1929,9 @@
       ent.navTimer = (ent.navTimer ?? 0) - dt;
       const goalShift = Math.hypot(tx - (ent.navGoalX ?? 9999), tz - (ent.navGoalZ ?? 9999));
       const pathDone = !ent.navPath || ent.navIdx >= ent.navPath.length;
-      if (ent.navTimer <= 0 || goalShift > 3.0 || (pathDone && distGoal > 1.6)) {
+      if ((ent.navTimer <= 0 || goalShift > 3.0 || (pathDone && distGoal > 1.6)) && state.time - (ent.lastAStarAt ?? -10) >= 0.85) {
         const raw = findPathAStar(ent.x, ent.z, tx, tz, radius);
+        ent.lastAStarAt = state.time;
         ent.navPath = smoothWaypoints(ent.x, ent.z, raw, radius, passGate);
         ent.navIdx = 0;
         ent.navGoalX = tx; ent.navGoalZ = tz;
@@ -1957,7 +1972,7 @@
     ent.stuckClock = (ent.stuckClock || 0) + dt;
     if (ent.stuckClock >= 0.6) {
       if (ent.stuckAcc < spd * ent.stuckClock * 0.2) {
-        ent.navTimer = 0; ent.navPath = null; ent.losTimer = 0;
+        ent.navTimer = 0.25; ent.losTimer = 0.2;
       }
       ent.stuckAcc = 0; ent.stuckClock = 0;
     }
@@ -2225,7 +2240,7 @@
     for (let i = -2; i <= 2; i++) {
       const ang = h.rotY + i * 0.22;
       const glbArrow = window.KingdomModels?.getArrowMesh(1.6);
-      const arrow = glbArrow || new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.035, 0.72, 5), MAT.ivory);
+      const arrow = glbArrow || new THREE.Mesh(GEO.heroArrow, MAT.ivory);
       arrow.position.set(h.x, 1.65, h.z);
       worldGroup.add(arrow);
       state.projectiles.push({
@@ -2446,6 +2461,7 @@
     if (en.hp <= 0 && !en.dead) {
       en.dead = true; state.kills++;
       window.KingdomModels?.retire(en.mesh);
+      window.KingdomModels?.disposeGeometries?.(en.mesh);
       worldGroup.remove(en.mesh);
       SFX.kill();
       // Drop physical 1-gold coins that scatter on the ground for the player to pick up one by one.
@@ -2585,7 +2601,7 @@
         h.rotY = Math.atan2(dx, dz);
         window.KingdomModels?.action(h.gfx.bodyGrp, 'shoot');
         const glbArrow = window.KingdomModels?.getArrowMesh(1.6);
-        const arrow = glbArrow || new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.035, 0.72, 5), MAT.ivory);
+        const arrow = glbArrow || new THREE.Mesh(GEO.heroArrow, MAT.ivory);
         arrow.position.set(h.x, 1.65, h.z);
         worldGroup.add(arrow);
         state.projectiles.push({ kind: glbArrow ? 'hero-arrow-glb' : 'hero-arrow', x: h.x, y: 1.65, z: h.z, tx: target.x, tz: target.z, target, speed: 25, dmg: 22, mesh: arrow });
@@ -2792,6 +2808,22 @@
       }
     }
 
+    if (state.waveState === 'combat' && state.spawnQueue.length === 0 && state.enemies.length > 0) {
+      if (state.lastCombatKills !== state.kills) { state.lastCombatKills = state.kills; state.combatIdle = 0; }
+      else {
+        state.combatIdle = (state.combatIdle || 0) + dt;
+        if (state.combatIdle > 28) {
+          // Safety net: never let a wave stall forever on a stuck/immobile straggler.
+          state.combatIdle = 0;
+          state.enemies.forEach((en, idx) => {
+            const lx = en.laneRoadX || 0;
+            en.x = lx + ((idx % 3) - 1) * 1.5; en.z = 12 + Math.floor(idx / 3) * 1.2;
+            en.navPath = null; en.navTimer = 0; en.passedRally = true;
+          });
+        }
+      }
+    } else { state.combatIdle = 0; state.lastCombatKills = state.kills; }
+
     state.towers.forEach(t => {
       if (!t.built || t.hp <= 0) return;
       if (t.type === 'bunker') return;
@@ -2825,9 +2857,9 @@
           for (let i = 0; i < shots; i++) {
             const target = candidates[i % candidates.length].en;
             let pm;
-            if (primary === 'cannon') pm = new THREE.Mesh(new THREE.SphereGeometry(0.22 + b.cannon * 0.025, 8, 6), MAT.cannonBall);
-            else if (primary === 'ice') pm = new THREE.Mesh(new THREE.OctahedronGeometry(0.26 + b.ice * 0.025), MAT.iceShard);
-            else pm = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.11, 0.55), MAT.arrow);
+            if (primary === 'cannon') { pm = new THREE.Mesh(GEO.projBall, MAT.cannonBall); pm.scale.setScalar(1 + b.cannon * 0.1 + (t.level - 1) * 0.05); }
+            else if (primary === 'ice') { pm = new THREE.Mesh(GEO.projIce, MAT.iceShard); pm.scale.setScalar(1 + b.ice * 0.08 + (t.level - 1) * 0.04); }
+            else pm = new THREE.Mesh(GEO.projArrow, MAT.arrow);
             const startY = 2.4 + (t.level - 1) * 0.22;
             pm.position.set(t.x, startY, t.z);
             worldGroup.add(pm);
@@ -2936,8 +2968,9 @@
       window.KingdomModels?.update(a.mesh, dt, Math.hypot(a.x - prevX, a.z - prevZ) > 0.001);
       if (a.hp <= 0) {
         window.KingdomModels?.retire(a.mesh);
+        window.KingdomModels?.disposeGeometries?.(a.mesh);
         worldGroup.remove(a.mesh);
-        const cm = new THREE.Mesh(new THREE.BoxGeometry(0.7, 0.2, 0.9), MAT.corpse);
+        const cm = new THREE.Mesh(GEO.corpseBox, MAT.corpse);
         cm.position.set(a.x, 0.1, a.z); cm.rotation.y = Math.random();
         worldGroup.add(cm);
         state.corpses.push({ x: a.x, z: a.z, life: 4.5, smokeT: 0, mesh: cm });
@@ -2948,13 +2981,16 @@
     for (let i = state.enemies.length - 1; i >= 0; i--) {
       const en = state.enemies[i];
       if (en.dead) { state.enemies.splice(i, 1); continue; }
+      if (!Number.isFinite(en.x) || !Number.isFinite(en.z)) {
+        const p = PORTALS[en.lane] || PORTALS.center;
+        en.x = p.x; en.z = p.z; en.navPath = null; en.navTimer = 0;
+      }
       if (en.flash > 0) en.flash -= dt;
       if (en.chill > 0) en.chill -= dt;
       if (en.cd > 0) en.cd -= dt;
       const spd = en.speed * (en.chill > 0 ? (en.chillSlow ?? 0.55) : 1);
 
       let target = null, bestD = 999, tType = 'keep', bestFence = null, bestFenceD = 999;
-      // All built towers (arrow, cannon, ice, bunker) can be attacked by monsters.
       state.towers.forEach(t => {
         if (t.built && t.hp > 0) {
           const d = Math.hypot(t.x - en.x, t.z - en.z);
@@ -2971,41 +3007,41 @@
 
       // Fences & gates: attack if the fence blocks the way to our goal, or a siege unit smashes a nearby fence.
       const isSiege = en.kind === 'giant' || en.kind === 'warlord' || en.kind === 'boss';
-      const reachFence = en.range + 0.5;
       const fenceList = state.activeFences || [];
       for (let i = 0; i < fenceList.length; i++) {
         const f = fenceList[i];
         const near = distToSegXZ(en.x, en.z, f.x1, f.z1, f.x2, f.z2);
-        const limit = isSiege ? Math.max(2.4, reachFence) : reachFence;
+        const limit = isSiege ? Math.max(2.4, en.range + 0.5) : en.range + 0.5;
         if (near.d > limit || near.d >= bestFenceD) continue;
         const crossE = (f.x2 - f.x1) * (en.z - f.z1) - (f.z2 - f.z1) * (en.x - f.x1);
         const crossT = (f.x2 - f.x1) * (target.z - f.z1) - (f.z2 - f.z1) * (target.x - f.x1);
         const blocksPath = crossE * crossT < 0;
-        if (blocksPath || isSiege || near.d < 0.95) {
-          bestFenceD = near.d; bestFence = f;
-        }
+        if (blocksPath || isSiege || near.d < 0.95) { bestFenceD = near.d; bestFence = f; }
       }
       if (bestFence && tType === 'keep') {
-        // Only divert from marching to hit a nearby fence; towers/allies in reach still take priority unless blocked.
-        target = bestFence; tType = 'fence';
-        bestD = bestFenceD;
-      } else if (bestFence && tType !== 'fence' && tType !== 'keep' && bestFenceD <= reachFence * 0.8) {
-        // Also clash with fences right in our face while chasing targets
-        target = bestFence; tType = 'fence'; bestD = bestFenceD;
+        tType = 'fence';
+      } else if (bestFence && tType !== 'keep' && bestFenceD <= en.range + 0.4) {
+        tType = 'fence';
       }
 
       const prevX = en.x, prevZ = en.z;
-      const rangeBonus = tType === 'keep' ? 1.4 : tType === 'tower' ? 0.95 : tType === 'fence' ? 0.35 : 0.35;
-      if (bestD <= en.range + rangeBonus) {
-        if (tType === 'fence') {
-          const near = distToSegXZ(en.x, en.z, target.x1, target.z1, target.x2, target.z2);
+      if (tType === 'fence' && bestFence) {
+        // Dedicated fence logic using segment coordinates (never read unit .x/.z from a fence object).
+        const near = distToSegXZ(en.x, en.z, bestFence.x1, bestFence.z1, bestFence.x2, bestFence.z2);
+        if (near.d <= en.range + 0.55) {
           en.mesh.rotation.y = Math.atan2(near.x - en.x, near.z - en.z);
           if (en.cd <= 0) {
             en.cd = en.atkRate;
             window.KingdomModels?.action(en.mesh, '1H_Melee_Attack_Chop');
-            damageFence(target, en.dmg);
+            damageFence(bestFence, en.dmg);
           }
         } else {
+          const r = unitRadius(en);
+          navigateUnit(en, near.x, near.z, spd, dt, r, en.mesh, 0);
+        }
+      } else {
+        const rangeBonus = tType === 'keep' ? 1.4 : tType === 'tower' ? 0.95 : 0.35;
+        if (bestD <= en.range + rangeBonus) {
           en.mesh.rotation.y = Math.atan2(target.x - en.x, target.z - en.z);
           if (en.cd <= 0) {
             en.cd = en.atkRate;
@@ -3014,32 +3050,35 @@
             else if (tType === 'tower') damageTower(target, en.dmg);
             else { state.keep.hp -= en.dmg; if (state.keep.hp <= 0) { state.keep.hp = 0; endGame(false); } }
           }
-        }
-      } else {
-        const r = unitRadius(en);
-        if (tType === 'keep') {
-          if (!en.passedRally) {
-            // March in formation along assigned lane corridor to the meeting point
-            const meetX = en.laneRoadX + en.formOffset * 0.8;
-            const meetZ = en.lane === 'center' ? 7.5 : 11.0;
-            navigateUnit(en, meetX, meetZ, spd, dt, r, en.mesh, en.curveAmp);
-            if (en.z <= meetZ + 1.2) en.passedRally = true;
-          } else {
-            navigateUnit(en, state.keep.x + en.formOffset * 0.3, state.keep.z, spd, dt, r, en.mesh, en.curveAmp);
-          }
         } else {
-          navigateUnit(en, target.x, target.z, spd, dt, r, en.mesh, 0.08);
+          const r = unitRadius(en);
+          if (tType === 'keep') {
+            if (!en.passedRally) {
+              const meetX = en.laneRoadX + en.formOffset * 0.8;
+              const meetZ = en.lane === 'center' ? 7.5 : 11.0;
+              navigateUnit(en, meetX, meetZ, spd, dt, r, en.mesh, en.curveAmp);
+              if (en.z <= meetZ + 1.2) en.passedRally = true;
+            } else {
+              navigateUnit(en, state.keep.x + en.formOffset * 0.3, state.keep.z, spd, dt, r, en.mesh, en.curveAmp);
+            }
+          } else {
+            navigateUnit(en, target.x, target.z, spd, dt, r, en.mesh, 0.08);
+          }
         }
       }
       en.mesh.position.set(en.x, 0, en.z);
       window.KingdomModels?.update(en.mesh, dt, Math.hypot(en.x - prevX, en.z - prevZ) > 0.001);
-      en.mesh.traverse(c => {
-        if (c.isMesh) {
-          if (en.flash > 0) c.material = MAT.flashWhite;
-          else if (en.chill > 0) c.material = MAT.chillIce;
-          else c.material = c.userData.baseMaterial || MAT.redEnemy;
-        }
-      });
+      const matState = en.flash > 0 ? 1 : en.chill > 0 ? 2 : 0;
+      if (en.lastMatState !== matState) {
+        en.lastMatState = matState;
+        en.mesh.traverse(c => {
+          if (c.isMesh) {
+            if (matState === 1) c.material = MAT.flashWhite;
+            else if (matState === 2) c.material = MAT.chillIce;
+            else c.material = c.userData.baseMaterial || MAT.redEnemy;
+          }
+        });
+      }
     }
 
     for (let i = state.corpses.length - 1; i >= 0; i--) {
@@ -3136,7 +3175,7 @@
     SFX.hit();
     if (t.hp <= 0) {
       // Destroyed: must be bought again via its rebuild pad.
-      if (t.mesh) { worldGroup.remove(t.mesh); t.mesh = null; }
+      if (t.mesh) { worldGroup.remove(t.mesh); disposeTreeGeometries(t.mesh); t.mesh = null; }
       t.built = false; t.type = 'arrow'; t.level = 1;
       spawnDust3D(t.x, t.z, 16);
       SFX.cannon();
@@ -3208,7 +3247,6 @@
         f.hp = Math.min(f.maxHp, f.hp + 35);
         spawnRepairSpark(near.x, 0.8 + Math.random() * 0.5, near.z);
         repairing = true;
-        if (f.hp >= f.maxHp) syncCourtyardFences(); // restore fresh fence look at full health
       } else {
         starved = true; f.repairCd = 0.6;
       }

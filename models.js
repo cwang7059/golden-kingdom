@@ -93,6 +93,7 @@
       node.receiveShadow = false;
       node.frustumCulled = false;
       node.userData.baseMaterial = node.material;
+      node.userData.glbOwned = true;
     });
 
     const bounds = new THREE.Box3().setFromObject(model);
@@ -153,6 +154,7 @@
     return loadSource(key).then(source => {
       // A reset may have removed this target while the model was downloading.
       if (target.userData.retired) return false;
+      disposeUnitGeometries(target);
       const rig = prepareModel(source, key, options);
       target.clear();
       target.add(rig.content);
@@ -176,6 +178,14 @@
       node.receiveShadow = false;
       node.frustumCulled = false;
       node.userData.baseMaterial = node.material;
+      node.userData.glbOwned = true;
+    });
+  }
+
+  // Dispose procedural fallback geometries when clearing or removing a unit (never touches GLB geometry).
+  function disposeUnitGeometries(root) {
+    root?.traverse(node => {
+      if (node.isMesh && node.geometry && !node.userData.glbOwned && !node.userData.isUiRing) node.geometry.dispose();
     });
   }
 
@@ -368,7 +378,7 @@
       if (options.rotationY) content.rotation.y = options.rotationY;
       content.add(model);
 
-      if (options.replace !== false) target.clear();
+      if (options.replace !== false) { disposeUnitGeometries(target); target.clear(); }
       target.add(content);
       target.userData.modelKey = key;
       target.traverse(node => {
@@ -389,5 +399,5 @@
     return Promise.allSettled(Object.keys(MODELS).map(loadSource));
   }
 
-  window.KingdomModels = { configure, preload, attach, attachMountedArcher, attachStatic, getArrowMesh, update, action, retire };
+  window.KingdomModels = { configure, preload, attach, attachMountedArcher, attachStatic, disposeGeometries: disposeUnitGeometries, getArrowMesh, update, action, retire };
 })();
