@@ -4,7 +4,11 @@
     knight: { url: './assets/models/knight/Knight.glb' },
     barbarian: { url: './assets/models/barbarian/Barbarian.glb' },
     rogue: { url: './assets/models/rogue/Rogue_Hooded.glb' },
-    skeleton: { url: './assets/models/skeleton/Skeleton_Warrior.glb' }
+    skeleton: { url: './assets/models/skeleton/Skeleton_Warrior.glb' },
+    archerRider: { url: './assets/models/archer/rider.glb' },
+    archerHorse: { url: './assets/models/archer/horse.glb' },
+    archerBow: { url: './assets/models/archer/bow.glb' },
+    archerArrow: { url: './assets/models/archer/arrow.glb' }
   };
 
   let gradientMap = null;
@@ -46,10 +50,11 @@
     const cacheKey = `${key}:${tint}:${emissiveBoost}:${original.uuid}`;
     if (materialCache.has(cacheKey)) return materialCache.get(cacheKey);
     const glow = original.name.toLowerCase().includes('glow');
+    const color = original.color ? original.color.clone().multiply(new THREE.Color(tint)) : new THREE.Color(tint);
     const material = new THREE.MeshToonMaterial({
       name: `${original.name || key}_toon`,
       map: original.map || null,
-      color: new THREE.Color(tint),
+      color,
       gradientMap,
       side: original.side,
       transparent: original.transparent,
@@ -149,7 +154,149 @@
     }).catch(() => false);
   }
 
+  function convertMaterials(root, key, tint, emissiveBoost) {
+    root.traverse(node => {
+      if (!node.isMesh) return;
+      const convert = material => toToonMaterial(material, key, tint, emissiveBoost);
+      node.material = Array.isArray(node.material) ? node.material.map(convert) : convert(node.material);
+      node.castShadow = true;
+      node.receiveShadow = false;
+      node.frustumCulled = false;
+      node.userData.baseMaterial = node.material;
+    });
+  }
+
+  function playOnRig(rig, name, options = {}) {
+    if (!rig || rig.currentName === name) return;
+    const fallback = options.fallback || 'Idle';
+    const clip = THREE.AnimationClip.findByName(rig.clips, name)
+      || THREE.AnimationClip.findByName(rig.clips, fallback)
+      || rig.clips[0];
+    if (!clip) return;
+
+    const next = rig.mixer.clipAction(clip);
+    const fade = options.fade ?? 0.14;
+    next.reset();
+    next.setLoop(options.once ? THREE.LoopOnce : THREE.LoopRepeat, Infinity);
+    next.clampWhenFinished = Boolean(options.once);
+    if (options.timeScale) next.timeScale = options.timeScale;
+    if (rig.current && rig.current !== next) {
+      next.play();
+      rig.current.crossFadeTo(next, fade, false);
+    } else {
+      next.fadeIn(fade).play();
+    }
+    rig.current = next;
+    rig.currentName = name;
+    if (options.once) rig.lock = options.lock || Math.min(clip.duration / (options.timeScale || 1), 0.45);
+  }
+
+  function attachMountedArcher(target, options = {}) {
+    if (!target) return Promise.resolve(false);
+    return Promise.all([
+      loadSource('archerHorse'),
+      loadSource('archerRider'),
+      loadSource('archerBow')
+    ]).then(([horseSrc, riderSrc, bowSrc]) => {
+      if (target.userData.retired) return false;
+
+      const horse = cloneSkinned(horseSrc.scene);
+      const rider = cloneSkinned(riderSrc.scene);
+      const bow = cloneSkinned(bowSrc.scene);
+      const tint = options.tint || '#ffffff';
+      convertMaterials(horse, 'archerHorse', tint, 0.35);
+      convertMaterials(rider, 'archerRider', tint, 0.35);
+      convertMaterials(bow, 'archerBow', '#ffffff', 0.35);
+
+      const saddle = horse.getObjectByName('eyer');
+      if (saddle) {
+        saddle.add(rider);
+      } else {
+        rider.position.set(0, 1.35, 0);
+        horse.add(rider);
+      }
+
+      const bowSocket = rider.getObjectByName('yay_yuva');
+      if (bowSocket) {
+        bowSocket.add(bow);
+      } else {
+        bow.position.set(0.35, 0.9, 0.25);
+        rider.add(bow);
+      }
+
+      const horseRig = { mixer: new THREE.AnimationMixer(horse), clips: horseSrc.animations, current: null, currentName: '', lock: 0 };
+      const riderRig = { mixer: new THREE.AnimationMixer(rider), clips: riderSrc.animations, current: null, currentName: '', lock: 0 };
+      const bowRig = { mixer: new THREE.AnimationMixer(bow), clips: bowSrc.animations, current: null, currentName: '', lock: 0 };
+
+      playOnRig(horseRig, 'durus', { fade: 0, fallback: 'durus' });
+      playOnRig(riderRig, 'otur', { fade: 0, fallback: 'otur' });
+      playOnRig(bowRig, 'Idle', { fade: 0, fallback: 'Idle' });
+      horseRig.mixer.update(0);
+      riderRig.mixer.update(0);
+      bowRig.mixer.update(0);
+      horse.updateMatrixWorld(true);
+
+      const bounds = new THREE.Box3().setFromObject(horse);
+      const size = bounds.getSize(new THREE.Vector3());
+      const center = bounds.getCenter(new THREE.Vector3());
+      const scale = (options.height || 2.35) / Math.max(0.001, size.y);
+      horse.scale.setScalar(scale);
+      horse.position.set(-center.x * scale, -bounds.min.y * scale, -center.z * scale);
+
+      const content = new THREE.Group();
+      content.name = 'glb_mounted_archer';
+      content.add(horse);
+
+      target.clear();
+      target.add(content);
+      target.userData.mountedRig = { content, horseRig, riderRig, bowRig };
+      target.userData.modelKey = 'mountedArcher';
+      target.traverse(node => {
+        if (node.isMesh) node.userData.baseMaterial = node.material;
+      });
+      if (options.onLoad) options.onLoad(target);
+      return true;
+    }).catch(error => {
+      console.warn('[models] 骑射主角加载失败，继续使用程序模型。', error);
+      return false;
+    });
+  }
+
+  let arrowTemplate = null;
+  function getArrowMesh(scale = 1.6) {
+    if (arrowTemplate) {
+      const clone = arrowTemplate.clone(true);
+      clone.scale.setScalar(scale);
+      return clone;
+    }
+    loadSource('archerArrow').then(src => {
+      if (arrowTemplate) return;
+      const m = src.scene.clone(true);
+      convertMaterials(m, 'archerArrow', '#ffffff', 0.35);
+      arrowTemplate = m;
+    }).catch(() => {});
+    return null;
+  }
+
   function update(target, dt, moving) {
+    const mrig = target?.userData?.mountedRig;
+    if (mrig) {
+      mrig.horseRig.mixer.update(dt);
+      mrig.riderRig.mixer.update(dt);
+      mrig.bowRig.mixer.update(dt);
+      playOnRig(mrig.horseRig, moving ? 'dortnal' : 'durus', { fade: 0.16, fallback: 'durus' });
+      if (mrig.riderRig.lock > 0) {
+        mrig.riderRig.lock -= dt;
+      } else {
+        playOnRig(mrig.riderRig, 'otur', { fade: 0.16, fallback: 'otur' });
+      }
+      if (mrig.bowRig.lock > 0) {
+        mrig.bowRig.lock -= dt;
+      } else {
+        playOnRig(mrig.bowRig, 'Idle', { fade: 0.14, fallback: 'Idle' });
+      }
+      return;
+    }
     const rig = target?.userData?.glbRig;
     if (!rig) return;
     rig.mixer.update(dt);
@@ -161,6 +308,16 @@
   }
 
   function action(target, name) {
+    const mrig = target?.userData?.mountedRig;
+    if (mrig) {
+      if (name === 'shoot' || name === 'volley') {
+        mrig.riderRig.currentName = '';
+        mrig.bowRig.currentName = '';
+        playOnRig(mrig.riderRig, 'birak', { once: true, fade: 0.06, timeScale: 1.5, lock: 0.32, fallback: 'otur' });
+        playOnRig(mrig.bowRig, 'Release', { once: true, fade: 0.06, timeScale: 1.5, lock: 0.32, fallback: 'Idle' });
+      }
+      return;
+    }
     play(target, name, { once: true, fade: 0.08 });
   }
 
@@ -168,12 +325,23 @@
     root?.traverse(node => {
       node.userData.retired = true;
       if (node.userData.glbRig) node.userData.glbRig.mixer.stopAllAction();
+      if (node.userData.mountedRig) {
+        node.userData.mountedRig.horseRig.mixer.stopAllAction();
+        node.userData.mountedRig.riderRig.mixer.stopAllAction();
+        node.userData.mountedRig.bowRig.mixer.stopAllAction();
+      }
     });
   }
 
   function preload() {
+    loadSource('archerArrow').then(src => {
+      if (arrowTemplate) return;
+      const m = src.scene.clone(true);
+      convertMaterials(m, 'archerArrow', '#ffffff', 0.35);
+      arrowTemplate = m;
+    }).catch(() => {});
     return Promise.allSettled(Object.keys(MODELS).map(loadSource));
   }
 
-  window.KingdomModels = { configure, preload, attach, update, action, retire };
+  window.KingdomModels = { configure, preload, attach, attachMountedArcher, getArrowMesh, update, action, retire };
 })();
