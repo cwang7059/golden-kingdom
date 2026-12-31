@@ -336,6 +336,9 @@
     wolf: solid(0x98633f),
     thief: solid(0x765086, { emissive: 0x24142e, emissiveIntensity: 0.12 }),
     boss: solid(0x783036, { emissive: 0x260b0d, emissiveIntensity: 0.16 }),
+    warlord: solid(0x7c3d8f, { emissive: 0x2a0c36, emissiveIntensity: 0.24 }),
+    bossAura: new THREE.MeshBasicMaterial({ color: 0xff3b4d, transparent: true, opacity: 0.7, side: THREE.DoubleSide, depthWrite: false }),
+    warlordAura: new THREE.MeshBasicMaterial({ color: 0xc44dff, transparent: true, opacity: 0.65, side: THREE.DoubleSide, depthWrite: false }),
     flashWhite: new THREE.MeshBasicMaterial({ color: 0xffffff }),
     chillIce: solid(0x68c6d4, { emissive: 0x174853, emissiveIntensity: 0.24 }),
     corpse: solid(0x9da9aa),
@@ -490,7 +493,8 @@
     giant: { key: 'barbarian', height: 2.15, tint: '#ffb2a0' },
     boss:  { key: 'barbarian', height: 2.65, tint: '#ff8f7a' },
     thief: { key: 'rogue',    height: 1.5,  tint: '#d2c7ef' },
-    wolf:  { key: 'wolf',     height: 0.95, tint: '#ffffff', isStatic: true, rotationY: 0 }
+    wolf:  { key: 'wolf',     height: 0.95, tint: '#ffffff', isStatic: true, rotationY: 0 },
+    warlord: { key: 'barbarian', height: 2.45, tint: '#e0a8ff' }
   };
 
   function decorateWithGlb(target, role) {
@@ -510,7 +514,10 @@
       height: cfg.height,
       tint: cfg.tint,
       emissiveBoost: cfg.emissiveBoost,
-      onLoad: mesh => makeShadow(mesh, true, false)
+      onLoad: mesh => {
+        makeShadow(mesh, true, false);
+        if (target.userData.aura && target.userData.aura.parent !== target) target.add(target.userData.aura);
+      }
     });
   }
 
@@ -1192,8 +1199,8 @@
       addMesh(g, new THREE.ConeGeometry(0.035, 0.13, 5), MAT.ivory, -0.07, 0.4, 0.83);
       addMesh(g, new THREE.ConeGeometry(0.035, 0.13, 5), MAT.ivory, 0.07, 0.4, 0.83);
     } else {
-      const scale = kind === 'boss' ? 1.8 : kind === 'giant' ? 1.38 : 1;
-      const mat = kind === 'thief' ? MAT.thief : kind === 'boss' ? MAT.boss : MAT.redEnemy;
+      const scale = kind === 'boss' ? 2.0 : kind === 'warlord' ? 1.6 : kind === 'giant' ? 1.38 : 1;
+      const mat = kind === 'thief' ? MAT.thief : kind === 'boss' ? MAT.boss : kind === 'warlord' ? MAT.warlord : MAT.redEnemy;
       const torso = kind === 'thief' ? new THREE.ConeGeometry(0.34, 0.88, 10) : new THREE.CylinderGeometry(0.3, 0.35, 0.7, 10);
       addMesh(g, torso, mat, 0, 0.52 * scale, 0, scale, scale, scale);
       [-0.16, 0.16].forEach(lx => addMesh(g, new THREE.BoxGeometry(0.14, 0.38, 0.18), MAT.enemyDark, lx * scale, 0.2 * scale, 0, scale, scale, scale));
@@ -1216,10 +1223,10 @@
         const sword = addMesh(g, new THREE.BoxGeometry(0.09 * scale, 0.88 * scale, 0.12), MAT.ivory, 0.48 * scale, 0.72 * scale, 0.12);
         sword.rotation.z = -0.35;
         addMesh(g, new THREE.BoxGeometry(0.27 * scale, 0.07 * scale, 0.1), MAT.heroGold, 0.34 * scale, 0.35 * scale, 0.12);
-        if (kind === 'giant' || kind === 'boss') {
+        if (kind === 'giant' || kind === 'boss' || kind === 'warlord') {
           addMesh(g, new THREE.BoxGeometry(0.65 * scale, 0.14 * scale, 0.4 * scale), MAT.enemyDark, 0, 0.72 * scale, 0);
         }
-        if (kind === 'boss') {
+        if (kind === 'boss' || kind === 'warlord') {
           for (let i = -2; i <= 2; i++) {
             addMesh(g, new THREE.ConeGeometry(0.09, 0.42 + (2 - Math.abs(i)) * 0.08, 5), MAT.heroGold, i * 0.16, 2.18, 0);
           }
@@ -1233,10 +1240,20 @@
       if (child.isMesh) child.userData.baseMaterial = child.material;
     });
     makeShadow(g, true, false);
+    if (!isAlly && (kind === 'boss' || kind === 'warlord')) {
+      const auraMat = kind === 'boss' ? MAT.bossAura : MAT.warlordAura;
+      const aura = new THREE.Mesh(new THREE.RingGeometry(kind === 'boss' ? 1.15 : 0.9, kind === 'boss' ? 1.48 : 1.16, 32), auraMat);
+      aura.rotation.x = -Math.PI / 2;
+      aura.position.y = 0.06;
+      aura.userData.baseMaterial = auraMat;
+      g.add(aura);
+      g.userData.aura = aura;
+    }
     if (isAlly) decorateWithGlb(g, 'ally');
     else if (kind === 'grunt') decorateWithGlb(g, 'grunt');
     else if (kind === 'giant') decorateWithGlb(g, 'giant');
     else if (kind === 'boss') decorateWithGlb(g, 'boss');
+    else if (kind === 'warlord') decorateWithGlb(g, 'warlord');
     else if (kind === 'thief') decorateWithGlb(g, 'thief');
     else if (kind === 'wolf') decorateWithGlb(g, 'wolf');
     worldGroup.add(g);
@@ -1986,72 +2003,109 @@
   }
 
   // ==================== COMBAT & SPAWNING ====================
+  const LANE_BASE_X = { left: -14, center: 0, right: 14 };
+
   function pickSpawnLane(kind) {
-    if (kind === 'boss') return 'center';
+    if (kind === 'boss' || kind === 'warlord') return 'center';
     if (kind === 'thief' || kind === 'wolf') {
       if (state.wave < 2) return 'center';
-      return Math.random() < 0.72 ? (Math.random() < 0.5 ? 'left' : 'right') : 'center';
+      return Math.random() < 0.75 ? (Math.random() < 0.5 ? 'left' : 'right') : 'center';
     }
-    if (state.wave < 2) return 'center';
+    if (state.wave < 2) return Math.random() < 0.6 ? 'center' : (Math.random() < 0.5 ? 'left' : 'right');
     const roll = Math.random();
-    if (state.wave >= 5) {
-      if (roll < 0.34) return 'left';
-      if (roll < 0.68) return 'right';
-      return 'center';
-    }
-    if (roll < 0.28) return 'left';
-    if (roll < 0.56) return 'right';
+    if (roll < 0.32) return 'left';
+    if (roll < 0.64) return 'right';
     return 'center';
+  }
+
+  function waveBossPlan(w, maxWaves) {
+    if (w >= maxWaves) {
+      return [
+        { kind: 'boss', lane: 'left' },
+        { kind: 'boss', lane: 'center' },
+        { kind: 'boss', lane: 'right' },
+        { kind: 'warlord', lane: 'center' }
+      ];
+    }
+    switch (w) {
+      case 3: return [{ kind: 'warlord', lane: 'center' }];
+      case 4: return [{ kind: 'warlord', lane: w % 2 ? 'left' : 'right' }];
+      case 5: return [{ kind: 'boss', lane: 'center' }];
+      case 6: return [{ kind: 'warlord', lane: 'left' }, { kind: 'warlord', lane: 'right' }];
+      case 7: return [{ kind: 'boss', lane: 'center' }, { kind: 'warlord', lane: 'left' }];
+      case 8: return [{ kind: 'warlord', lane: 'left' }, { kind: 'warlord', lane: 'center' }, { kind: 'warlord', lane: 'right' }];
+      case 9: return [{ kind: 'boss', lane: 'left' }, { kind: 'boss', lane: 'right' }];
+      default: return [];
+    }
   }
 
   function startNextWave() {
     state.wave++;
     state.waveState = 'combat';
     SFX.waveStart();
-    const w = state.wave, q = [];
-    for (let i = 0; i < 5 + w * 3; i++) q.push('grunt');
-    if (w >= 2) for (let i = 0; i < Math.floor(w / 2) + 1; i++) q.push('wolf');
-    if (w >= 3) for (let i = 0; i < Math.floor(w / 2); i++) q.push('giant');
-    if (w >= 2 && w % 2 === 0) q.push('thief');
-    if (w >= 6) q.push('thief');
-    if (w === state.maxWaves) q.push('boss');
+    const w = state.wave;
+    const bossPlan = waveBossPlan(w, state.maxWaves);
+
+    // Bigger rosters each wave
+    const regulars = [];
+    for (let i = 0; i < 14 + w * 4; i++) regulars.push('grunt');
+    if (w >= 2) for (let i = 0; i < Math.floor(w / 2) + 2; i++) regulars.push('wolf');
+    if (w >= 3) for (let i = 0; i < Math.floor(w / 2) + 1; i++) regulars.push('giant');
+    if (w >= 2 && w % 2 === 0) for (let i = 0; i < 2; i++) regulars.push('thief');
+    if (w >= 6) for (let i = 0; i < 2; i++) regulars.push('thief');
+    else if (w >= 3) regulars.push('thief');
+
+    // Shuffle lightly so batches mix grunts with tougher units, then deal round-robin to lanes
+    for (let i = regulars.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [regulars[i], regulars[j]] = [regulars[j], regulars[i]];
+    }
+    const laneLists = { left: [], center: [], right: [] };
+    regulars.forEach(kind => laneLists[pickSpawnLane(kind)].push(kind));
+
+    const q = bossPlan.map(b => ({ kind: b.kind, lane: b.lane }));
+    let remaining = regulars.length;
+    const order = ['left', 'center', 'right'];
+    while (remaining > 0) {
+      for (const lane of order) {
+        const list = laneLists[lane];
+        if (list.length) { q.push({ kind: list.shift(), lane }); remaining--; }
+      }
+    }
     state.spawnQueue = q; state.spawnTimer = 0.2;
-    if (w === state.maxWaves) showBanner('最终波：三路总攻，红甲巨王降临', 3.0);
-    else if (w === 2) showBanner('侧翼门户开启，注意左右偷袭', 2.6);
-    else if (q.includes('thief')) showBanner(`第 ${w} 波：侧翼偷金贼出动`, 2.4);
-    else if (w >= 5) showBanner(`第 ${w} 波三路齐攻`, 2.2);
-    else showBanner(`第 ${w} 波敌军进攻`, 2.0);
+
+    const hasBigBoss = bossPlan.some(b => b.kind === 'boss');
+    const hasWarlord = bossPlan.some(b => b.kind === 'warlord');
+    if (w >= state.maxWaves) showBanner(`最终波：三路大 Boss 齐攻，全军死守！`, 3.2);
+    else if (hasBigBoss) showBanner(`第 ${w} 波：大型 Boss 降临，带领军团强攻！`, 3.0);
+    else if (hasWarlord) showBanner(`第 ${w} 波：统领 Boss 率方阵来袭`, 2.8);
+    else if (w === 2) showBanner('侧翼门户开启，注意左右增援', 2.4);
+    else showBanner(`第 ${w} 波：敌军大部队列队进攻`, 2.0);
   }
 
-  function spawnEnemy(kind) {
-    const lane = pickSpawnLane(kind);
+  function spawnEnemy(kind, forcedLane, formOffset = 0) {
+    const lane = forcedLane || pickSpawnLane(kind);
     const portal = PORTALS[lane];
-    const x = portal.x + (Math.random() - 0.5) * 4.0;
-    const z = portal.z + (Math.random() - 0.5) * 2.2;
-    const laneX = lane === 'left' ? -14 : lane === 'right' ? 14 : (Math.random() - 0.5) * 5.0;
-    // Flank units (wolf/thief) arc around the outer approaches instead of charging straight up the road.
-    const flankSign = Math.random() < 0.5 ? -1 : 1;
+    const x = portal.x + formOffset;
+    const z = portal.z + (Math.random() - 0.5) * 0.35;
+    const laneX = LANE_BASE_X[lane];
     const curvePhase = Math.random() * Math.PI * 2;
-    const wS = 1 + (state.wave - 1) * 0.14;
+    const wS = 1 + (state.wave - 1) * 0.13;
     const cfg = {
-      grunt: { hp: 38 * wS, spd: 2.6, dmg: 8,  rng: 1.0, rate: 0.9, rew: 6,   elite: false },
-      wolf:  { hp: 28 * wS, spd: 4.6, dmg: 7,  rng: 0.95,rate: 0.7, rew: 7,   elite: false },
-      giant: { hp: 190 * wS,spd: 1.7, dmg: 22, rng: 1.25,rate: 1.4, rew: 22,  elite: true },
-      thief: { hp: 65 * wS, spd: 5.2, dmg: 4,  rng: 0.9, rate: 0.8, rew: 45,  elite: true },
-      boss:  { hp: 820,     spd: 1.45,dmg: 40, rng: 1.6, rate: 1.5, rew: 140, elite: true }
+      grunt:   { hp: 36 * wS,          spd: 2.7,  dmg: 8,  rng: 1.0,  rate: 0.9,  rew: 6,   elite: false },
+      wolf:    { hp: 28 * wS,          spd: 4.4,  dmg: 7,  rng: 0.95, rate: 0.7,  rew: 7,   elite: false },
+      giant:   { hp: 180 * wS,         spd: 1.8,  dmg: 20, rng: 1.25, rate: 1.4,  rew: 22,  elite: true },
+      thief:   { hp: 62 * wS,          spd: 4.8,  dmg: 5,  rng: 0.9,  rate: 0.8,  rew: 40,  elite: true },
+      warlord: { hp: 280 + state.wave * 28, spd: 2.1, dmg: 26, rng: 1.4, rate: 1.2, rew: 65, elite: true },
+      boss:    { hp: 720 + state.wave * 50, spd: 1.65, dmg: 38, rng: 1.7, rate: 1.45, rew: 150, elite: true }
     }[kind];
     state.enemies.push({
-      kind, lane, laneX, x, z, hp: cfg.hp, maxHp: cfg.hp, speed: cfg.spd, dmg: cfg.dmg,
+      kind, lane, laneX, laneRoadX: LANE_BASE_X[lane], formOffset, passedRally: false,
+      x, z, hp: cfg.hp, maxHp: cfg.hp, speed: cfg.spd, dmg: cfg.dmg,
       range: cfg.rng, atkRate: cfg.rate, reward: cfg.rew, elite: cfg.elite,
       cd: 0, flash: 0, chill: 0, laneOffset: laneX,
       curvePhase,
-      curveAmp: kind === 'boss' ? 0.2 : 0.45,
-      flankSide: flankSign,
-      flankStage: (kind === 'thief' || kind === 'wolf') ? 0 : (Math.random() < 0.3 ? 0 : 2),
-      flankOutX: flankSign * (19 + Math.random() * 4),
-      flankOutZ: 21 + Math.random() * 3,
-      flankArcX: flankSign * (11 + Math.random() * 4),
-      flankArcZ: 7 + Math.random() * 4,
+      curveAmp: kind === 'boss' || kind === 'warlord' ? 0.04 : 0.08,
       mesh: createUnitMesh(kind, false)
     });
   }
@@ -2059,23 +2113,31 @@
   const MAX_ALLIES = 24;
   function spawnAlly(b) {
     const hp = 65 + (b.level - 1) * 35;
-    let laneKey = 'center';
-    if (b.yard === 'left' || b.yard === 'leftFront') laneKey = 'left';
-    else if (b.yard === 'right' || b.yard === 'rightFront') laneKey = 'right';
-    else {
-      const r = Math.random();
-      laneKey = r < 0.55 ? 'center' : r < 0.78 ? 'left' : 'right';
+    const laneKey = (b.yard === 'left' || b.yard === 'leftFront') ? 'left'
+      : (b.yard === 'right' || b.yard === 'rightFront') ? 'right' : 'center';
+
+    // Pick lowest free formation slot owned by this barracks so ranks self-heal without holes.
+    const used = new Set();
+    for (let i = 0; i < state.allies.length; i++) {
+      const a = state.allies[i];
+      if (a.barracksId === b.id) used.add(a.slotIndex);
     }
-    const baseX = laneKey === 'left' ? -14 : laneKey === 'right' ? 14 : 0;
-    const rallyX = baseX + (Math.random() - 0.5) * 11.0;
-    const rallyZ = 9 + Math.random() * 9.0;
+    let slot = 0;
+    while (used.has(slot) && slot < 32) slot++;
+
+    const col = (slot % 3) - 1;
+    const row = Math.floor(slot / 3);
+    const laneBaseX = LANE_BASE_X[laneKey];
+    // Front rank (row 0) closest to portals (z larger); neat 3-wide ranks spaced 1.4 units apart.
+    const rallyX = laneBaseX + col * 1.4;
+    const rallyZ = 12.0 - row * 1.4;
+
     state.allies.push({
-      barracksId: b.id,
-      x: b.x + (Math.random() - 0.5) * 0.8, z: b.z + 1.2,
-      hp, maxHp: hp, dmg: 16 + (b.level - 1) * 9, speed: 4.5, cd: 0, flash: 0,
+      barracksId: b.id, slotIndex: slot,
+      x: b.x + (col * 0.45), z: b.z + 1.2,
+      hp, maxHp: hp, dmg: 16 + (b.level - 1) * 9, speed: 4.6, cd: 0, flash: 0,
       laneOffset: rallyX, yard: b.yard, laneKey, rallyX, rallyZ,
-      patrolX: rallyX, patrolZ: rallyZ, patrolTimer: 1 + Math.random() * 3,
-      curvePhase: Math.random() * Math.PI * 2,
+      curvePhase: 0,
       mesh: createUnitMesh('ally', true)
     });
   }
@@ -2290,6 +2352,7 @@
     let onBranchPad = false;
     for (let i = state.pads.length - 1; i >= 0; i--) {
       const p = state.pads[i];
+      if (!p || !p.ring) continue;
       if (Math.hypot(h.x - p.x, h.z - p.z) < 1.45) {
         if (p.kind === 'tower_branch') onBranchPad = true;
         if (p.charge < 0.35) {
@@ -2351,7 +2414,23 @@
     } else {
       if (state.spawnQueue.length > 0) {
         state.spawnTimer -= dt;
-        if (state.spawnTimer <= 0) { spawnEnemy(state.spawnQueue.shift()); state.spawnTimer = 0.72; }
+        if (state.spawnTimer <= 0) {
+          // Spawn neat rows of up to 3 from the same lane at high frequency.
+          const batchLane = state.spawnQueue[0].lane;
+          const batch = [];
+          for (let i = 0; i < state.spawnQueue.length && batch.length < 3; i++) {
+            if (state.spawnQueue[i].lane === batchLane) {
+              batch.push(state.spawnQueue[i]);
+              state.spawnQueue.splice(i, 1);
+              i--;
+            }
+          }
+          batch.forEach((item, idx) => {
+            const colOffset = (idx - (batch.length - 1) / 2) * 1.3;
+            spawnEnemy(item.kind, item.lane, colOffset);
+          });
+          state.spawnTimer = 0.45;
+        }
       } else if (state.enemies.length === 0) {
         if (state.wave >= state.maxWaves) endGame(true);
         else {
@@ -2430,30 +2509,26 @@
       if (a.cd > 0) a.cd -= dt;
       const spd = a.speed * (h.buffTimer > 0 ? 1.3 : 1);
 
-      let target = null, bestD = 7.2;
+      let target = null, bestD = 8.0;
       state.enemies.forEach(en => { const d = Math.hypot(en.x - a.x, en.z - a.z); if (d < bestD) { bestD = d; target = en; } });
       const prevX = a.x, prevZ = a.z;
       if (target) {
-        if (bestD <= 1.05) {
+        if (bestD <= 1.08) {
+          a.mesh.rotation.y = Math.atan2(target.x - a.x, target.z - a.z);
           if (a.cd <= 0) {
             a.cd = h.buffTimer > 0 ? 0.52 : 0.72;
             window.KingdomModels?.action(a.mesh, '1H_Melee_Attack_Chop');
             damageEnemy(target, a.dmg);
           }
-        } else navigateUnit(a, target.x, target.z, spd, dt, 0.42, a.mesh, 0.35);
-      } else if (Math.hypot(a.rallyX - a.x, a.rallyZ - a.z) > 1.8) {
-        navigateUnit(a, a.rallyX, a.rallyZ, spd, dt, 0.42, a.mesh, 0.4);
+        } else {
+          navigateUnit(a, target.x, target.z, spd, dt, 0.42, a.mesh, 0.04);
+        }
+      } else if (Math.hypot(a.rallyX - a.x, a.rallyZ - a.z) > 0.38) {
+        // March back to assigned rank in formation
+        navigateUnit(a, a.rallyX, a.rallyZ, spd, dt, 0.42, a.mesh, 0);
       } else {
-        a.patrolTimer -= dt;
-        if (a.patrolTimer <= 0) {
-          a.patrolTimer = 2.5 + Math.random() * 3.5;
-          const baseX = a.laneKey === 'left' ? -14 : a.laneKey === 'right' ? 14 : 0;
-          a.patrolX = baseX + (Math.random() - 0.5) * 11;
-          a.patrolZ = 10 + Math.random() * 9;
-        }
-        if (Math.hypot(a.patrolX - a.x, a.patrolZ - a.z) > 1.0) {
-          navigateUnit(a, a.patrolX, a.patrolZ, spd * 0.65, dt, 0.42, a.mesh, 0.4);
-        }
+        // Stand in neat ranks facing oncoming portals (+Z)
+        a.mesh.rotation.y = 0;
       }
       a.mesh.position.set(a.x, 0, a.z);
       window.KingdomModels?.update(a.mesh, dt, Math.hypot(a.x - prevX, a.z - prevZ) > 0.001);
@@ -2486,13 +2561,14 @@
       if (!target) {
         state.allies.forEach(a => {
           const d = Math.hypot(a.x - en.x, a.z - en.z);
-          if (d < 4.5 && d < bestD) { bestD = d; target = a; tType = 'ally'; }
+          if (d < 6.2 && d < bestD) { bestD = d; target = a; tType = 'ally'; }
         });
       }
       if (!target) { target = state.keep; bestD = Math.hypot(target.x - en.x, target.z - en.z); tType = 'keep'; }
 
       const prevX = en.x, prevZ = en.z;
       if (bestD <= en.range + (tType === 'keep' ? 1.4 : tType === 'bunker' ? 0.9 : 0.35)) {
+        en.mesh.rotation.y = Math.atan2(target.x - en.x, target.z - en.z);
         if (en.cd <= 0) {
           en.cd = en.atkRate;
           window.KingdomModels?.action(en.mesh, '1H_Melee_Attack_Chop');
@@ -2503,18 +2579,17 @@
       } else {
         const r = unitRadius(en);
         if (tType === 'keep') {
-          // Curved flanking stages: sweep outward first, then arc through side approaches to the keep.
-          if (en.flankStage === 0) {
-            navigateUnit(en, en.flankOutX, en.flankOutZ, spd, dt, r, en.mesh, en.curveAmp);
-            if (Math.hypot(en.flankOutX - en.x, en.flankOutZ - en.z) < 2.5 || en.z < 23) en.flankStage = 1;
-          } else if (en.flankStage === 1) {
-            navigateUnit(en, en.flankArcX, en.flankArcZ, spd, dt, r, en.mesh, en.curveAmp);
-            if (Math.hypot(en.flankArcX - en.x, en.flankArcZ - en.z) < 2.2) en.flankStage = 2;
+          if (!en.passedRally) {
+            // March in formation along assigned lane corridor to the meeting point
+            const meetX = en.laneRoadX + en.formOffset * 0.8;
+            const meetZ = en.lane === 'center' ? 7.5 : 11.0;
+            navigateUnit(en, meetX, meetZ, spd, dt, r, en.mesh, en.curveAmp);
+            if (en.z <= meetZ + 1.2) en.passedRally = true;
           } else {
-            navigateUnit(en, state.keep.x, state.keep.z, spd, dt, r, en.mesh, en.curveAmp || 0.35);
+            navigateUnit(en, state.keep.x + en.formOffset * 0.3, state.keep.z, spd, dt, r, en.mesh, en.curveAmp);
           }
         } else {
-          navigateUnit(en, target.x, target.z, spd, dt, r, en.mesh, 0.25);
+          navigateUnit(en, target.x, target.z, spd, dt, r, en.mesh, 0.08);
         }
       }
       en.mesh.position.set(en.x, 0, en.z);
@@ -2579,7 +2654,8 @@
   }
 
   function unitRadius(ent) {
-    if (ent.kind === 'boss') return 0.72;
+    if (ent.kind === 'boss') return 0.78;
+    if (ent.kind === 'warlord') return 0.62;
     if (ent.kind === 'giant') return 0.55;
     if (ent.kind === 'wolf') return 0.48;
     return 0.42;
@@ -2698,15 +2774,18 @@
 
     state.enemies.forEach(en => {
       if (en.elite && en.hp < en.maxHp) {
-        const sp = projectToScreen(en.x, en.kind === 'boss' ? 2.8 : 1.9, en.z);
-        drawCapsuleHP(sp.x, sp.y, en.kind === 'boss' ? 54 : 34, 5, en.hp / en.maxHp, '#f87171');
+        const yOff = en.kind === 'boss' ? 3.4 : en.kind === 'warlord' ? 2.8 : 1.9;
+        const bw = en.kind === 'boss' ? 68 : en.kind === 'warlord' ? 50 : 34;
+        const bc = en.kind === 'warlord' ? '#d946ef' : '#f87171';
+        const sp = projectToScreen(en.x, yOff, en.z);
+        drawCapsuleHP(sp.x, sp.y, bw, 5, en.hp / en.maxHp, bc);
       }
-      if (en.kind === 'thief' || en.kind === 'boss') {
+      if (en.kind === 'thief' || en.kind === 'boss' || en.kind === 'warlord') {
         const sp = projectToScreen(en.x, 1.2, en.z);
         if (sp.x < 10 || sp.x > viewW - 10 || sp.y < 10 || sp.y > viewH - 10 || sp.z > 1) {
           const cx = Math.max(24, Math.min(viewW - 24, sp.x));
           const cy = Math.max(92, Math.min(viewH - 24, sp.z > 1 ? viewH - 24 : sp.y));
-          hctx.fillStyle = en.kind === 'thief' ? '#c084fc' : '#f87171';
+          hctx.fillStyle = en.kind === 'thief' ? '#c084fc' : en.kind === 'warlord' ? '#d946ef' : '#f87171';
           hctx.strokeStyle = '#fff'; hctx.lineWidth = 2;
           hctx.beginPath(); hctx.arc(cx, cy, 15, 0, Math.PI * 2); hctx.fill(); hctx.stroke();
           drawIcon(hctx, en.kind === 'thief' ? 'coin' : 'skull', cx - 9, cy - 9, 18, '#fff4d8');
