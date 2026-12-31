@@ -254,8 +254,9 @@ button:focus-visible {
 }
 .branch-btn.cant { color: #a5afb5; border-color: var(--danger); }
 .branch-btn:active { transform: translate(-50%, -50%) scale(0.94); }
-.branch-btn .b-ico { font-size: 25px; line-height: 1; }
-.branch-btn .b-cost { color: var(--gold); font-size: 11px; font-weight: 900; }
+.branch-btn .b-ico { font-size: 23px; line-height: 1; }
+.branch-btn .b-name { color: var(--cream); font-size: 9px; font-weight: 800; line-height: 1.1; }
+.branch-btn .b-cost { color: var(--gold); font-size: 11px; font-weight: 900; line-height: 1.1; }
 
 .skills-wrap {
   position: absolute;

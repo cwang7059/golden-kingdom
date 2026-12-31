@@ -103,6 +103,19 @@
       playTone(base, 0.075, 'sine', 0.055, 160);
       playTone(base * 1.498, 0.14, 'triangle', 0.04, 60, 0.045);
     },
+    coinStep(step = 0) {
+      if (!canPlaySfx('coinStep', 35)) return;
+      const scale = [0, 2, 4, 7, 9, 12, 14, 16, 19, 21, 24];
+      const semi = scale[Math.min(scale.length - 1, step % scale.length)];
+      const base = 1046.5 * Math.pow(2, semi / 12);
+      playTone(base, 0.065, 'sine', 0.05, 80);
+      playTone(base * 2, 0.045, 'triangle', 0.016, 0, 0.008);
+    },
+    mineTick() {
+      if (!canPlaySfx('mineTick', 180)) return;
+      playTone(440, 0.06, 'triangle', 0.032, 120);
+      playTone(880, 0.075, 'sine', 0.026, 50, 0.035);
+    },
     pay(ratio = 0) {
       if (!canPlaySfx('pay', 65)) return;
       const f = 680 + ratio * 340;
@@ -746,36 +759,133 @@
     worldGroup.add(road);
   }
 
-  function buildFenceSegment(x1, z1, x2, z2, gapCenter = false) {
+  function buildFenceSegment(x1, z1, x2, z2, gapCenter = true, level = 1) {
     const g = new THREE.Group();
+    level = Math.max(1, Math.min(5, level || 1));
     const dx = x2 - x1, dz = z2 - z1, len = Math.hypot(dx, dz);
     const ang = Math.atan2(dx, dz);
+    const ux = dx / len, uz = dz / len;
 
-    function addRail(a1, b1, a2, b2) {
+    function addRail(a1, b1, a2, b2, h = 0.68, thick = 1) {
       const l = Math.hypot(a2 - a1, b2 - b1);
-      const rail = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.14, l), MAT.wood);
-      rail.position.set((a1 + a2) / 2, 0.68, (b1 + b2) / 2);
+      if (l < 0.05) return;
+      const rail = new THREE.Mesh(new THREE.BoxGeometry(0.17 * thick, 0.15 * thick, l), level >= 3 ? MAT.stone : MAT.wood);
+      rail.position.set((a1 + a2) / 2, h, (b1 + b2) / 2);
       rail.rotation.y = ang;
-      const rail2 = rail.clone(); rail2.position.y = 0.34;
-      g.add(rail, rail2);
+      g.add(rail);
+      if (level >= 3) {
+        const trim = new THREE.Mesh(new THREE.BoxGeometry(0.2 * thick, 0.04, l), MAT.heroGold);
+        trim.position.set((a1 + a2) / 2, h + 0.08, (b1 + b2) / 2);
+        trim.rotation.y = ang;
+        g.add(trim);
+      }
     }
 
+    const railHeights = level >= 2 ? [0.32, 0.66, 0.98] : [0.34, 0.68];
+    const addSpan = (a1, b1, a2, b2) => {
+      railHeights.forEach(h => addRail(a1, b1, a2, b2, h));
+      // Stone plinth base from Lv3 up
+      if (level >= 3) {
+        const l = Math.hypot(a2 - a1, b2 - b1);
+        if (l < 0.2) return;
+        const plinth = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.38, l), MAT.stoneTrim);
+        plinth.position.set((a1 + a2) / 2, 0.19, (b1 + b2) / 2);
+        plinth.rotation.y = ang;
+        g.add(plinth);
+      }
+    };
+
+    let leftEndX = x1, leftEndZ = z1, rightStartX = x2, rightStartZ = z2;
     if (gapCenter) {
-      const ux = dx / len, uz = dz / len, gap = 1.65;
+      const gap = FENCE_GAP;
       const mx = (x1 + x2) / 2, mz = (z1 + z2) / 2;
-      addRail(x1, z1, mx - ux * gap, mz - uz * gap);
-      addRail(mx + ux * gap, mz + uz * gap, x2, z2);
+      leftEndX = mx - ux * gap; leftEndZ = mz - uz * gap;
+      rightStartX = mx + ux * gap; rightStartZ = mz + uz * gap;
+      addSpan(x1, z1, leftEndX, leftEndZ);
+      addSpan(rightStartX, rightStartZ, x2, z2);
     } else {
-      addRail(x1, z1, x2, z2);
+      addSpan(x1, z1, x2, z2);
     }
 
     const posts = 6;
     for (let i = 0; i <= posts; i++) {
       const u = i / posts;
-      if (gapCenter && u > 0.35 && u < 0.65) continue;
-      const post = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.14, 1.05, 6), MAT.woodDark);
-      post.position.set(x1 + dx * u, 0.52, z1 + dz * u);
-      g.add(post);
+      if (gapCenter && u > 0.33 && u < 0.67) continue;
+      const px = x1 + dx * u, pz = z1 + dz * u;
+      if (level >= 4) {
+        addMesh(g, new THREE.BoxGeometry(0.28, 1.18, 0.28), MAT.stone, px, 0.59, pz);
+        addMesh(g, new THREE.ConeGeometry(0.2, 0.25, 4), MAT.heroGold, px, 1.28, pz, 1, 1, 1, Math.PI / 4);
+      } else {
+        const post = new THREE.Mesh(new THREE.CylinderGeometry(0.13, 0.15, 1.05 + (level - 1) * 0.06, 6), level >= 3 ? MAT.stoneTrim : MAT.woodDark);
+        post.position.set(px, 0.53, pz);
+        g.add(post);
+      }
+    }
+
+    if (gapCenter) {
+      // Gatehouse height & grandeur grow with fence level; doors CLOSED by default (leaves meet in center).
+      const mx = (x1 + x2) / 2, mz = (z1 + z2) / 2;
+      const gap = FENCE_GAP - 0.06;
+      const postH = 2.05 + (level - 1) * 0.2;
+      const doorH = 1.4 + (level - 1) * 0.14;
+      const px = -uz, pz = ux; // perpendicular direction
+
+      [-1, 1].forEach(s => {
+        const gx = mx + ux * gap * s, gz = mz + uz * gap * s;
+        // Gate pillar: wooden at Lv1-2, stone block at Lv3+, grand stone tower with blue roof at Lv4-5
+        if (level >= 5) {
+          addMesh(g, new THREE.BoxGeometry(0.85, postH + 0.9, 0.85), MAT.stone, gx, (postH + 0.9) / 2, gz);
+          addMesh(g, new THREE.BoxGeometry(0.95, 0.16, 0.95), MAT.heroGold, gx, postH + 0.92, gz);
+          addMesh(g, new THREE.ConeGeometry(0.72, 0.95, 4), MAT.roofBlue, gx, postH + 1.46, gz, 1, 1, 1, Math.PI / 4);
+          addMesh(g, new THREE.ConeGeometry(0.12, 0.4, 4), MAT.heroGold, gx, postH + 2.05, gz);
+        } else if (level >= 4) {
+          addMesh(g, new THREE.BoxGeometry(0.72, postH + 0.45, 0.72), MAT.stone, gx, (postH + 0.45) / 2, gz);
+          addMesh(g, new THREE.ConeGeometry(0.58, 0.7, 4), MAT.roofBlue, gx, postH + 0.8, gz, 1, 1, 1, Math.PI / 4);
+        } else if (level >= 3) {
+          addMesh(g, new THREE.BoxGeometry(0.52, postH + 0.15, 0.52), MAT.stone, gx, (postH + 0.15) / 2, gz);
+          addMesh(g, new THREE.BoxGeometry(0.6, 0.12, 0.6), MAT.heroGold, gx, postH + 0.25, gz);
+        } else {
+          addMesh(g, new THREE.BoxGeometry(0.34, postH, 0.34), MAT.woodDark, gx, postH / 2, gz);
+          addMesh(g, new THREE.BoxGeometry(0.42, 0.1, 0.42), MAT.heroGold, gx, postH + 0.04, gz);
+        }
+
+        // CLOSED door leaf: each half spans from hinge (gx) to center (mx), meeting flush at the middle.
+        const halfW = gap - 0.04;
+        const leafCx = (gx + mx) / 2, leafCz = (gz + mz) / 2;
+        const doorMat = level >= 3 ? MAT.woodDark : MAT.wood;
+        const door = new THREE.Mesh(new THREE.BoxGeometry(halfW, doorH, 0.12), doorMat);
+        door.rotation.y = Math.atan2(ux, uz) - Math.PI / 2; // align local X along fence direction (ux, uz)
+        door.position.set(leafCx, doorH / 2 + 0.02, leafCz);
+        g.add(door);
+        // Iron/iron-gold horizontal strap bars & center handle ring
+        [0.32, 0.68].forEach(t => {
+          const strap = new THREE.Mesh(new THREE.BoxGeometry(halfW * 0.92, 0.09, 0.15), level >= 3 ? MAT.heroGold : MAT.cannonBall);
+          strap.rotation.y = door.rotation.y;
+          strap.position.set(leafCx, doorH * t, leafCz);
+          g.add(strap);
+        });
+        const handle = new THREE.Mesh(new THREE.TorusGeometry(0.09, 0.025, 6, 12), MAT.heroGold);
+        handle.position.set(mx - ux * 0.18 * s + px * 0.08, doorH * 0.5, mz - uz * 0.18 * s + pz * 0.08);
+        handle.rotation.y = door.rotation.y;
+        g.add(handle);
+      });
+
+      // Lintel crossbeam + decorative roof eave
+      const beamY = Math.max(postH - 0.1, doorH + 0.18);
+      const beam = new THREE.Mesh(new THREE.BoxGeometry(gap * 2 + 0.6, 0.26, 0.34), level >= 3 ? MAT.stoneTrim : MAT.woodDark);
+      beam.rotation.y = Math.atan2(ux, uz) - Math.PI / 2;
+      beam.position.set(mx, beamY, mz);
+      const beamTrim = new THREE.Mesh(new THREE.BoxGeometry(gap * 2 + 0.7, 0.08, 0.4), MAT.heroGold);
+      beamTrim.rotation.y = beam.rotation.y;
+      beamTrim.position.set(mx, beamY + 0.16, mz);
+      g.add(beam, beamTrim);
+      if (level >= 3) {
+        // Gatehouse roof canopy above lintel
+        const canopy = new THREE.Mesh(new THREE.BoxGeometry(gap * 2 + 1.1, 0.18, 1.15), MAT.roofBlue);
+        canopy.rotation.y = beam.rotation.y;
+        canopy.position.set(mx, beamY + 0.3, mz);
+        g.add(canopy);
+      }
     }
     makeShadow(g);
     worldGroup.add(g);
@@ -1103,35 +1213,122 @@
     return g;
   }
 
+  function towerBoosts(t) {
+    if (!t.boosts) t.boosts = { arrow: 1, cannon: 0, ice: 0 };
+    return t.boosts;
+  }
+
+  function towerUpgradeCost(tower, boostKey) {
+    const lv = Math.min(5, (tower.level || 1) + 1);
+    const base = { 2: 50, 3: 80, 4: 120, 5: 165 }[lv] || 60;
+    const offset = boostKey === 'cannon' ? 10 : boostKey === 'arrow' ? -5 : 0;
+    return base + offset;
+  }
+
   function createTowerMesh(t) {
     if (t.mesh) worldGroup.remove(t.mesh);
+    const level = Math.max(1, Math.min(5, t.level || 1));
+    const b = towerBoosts(t);
+    const type = t.type || 'arrow';
     const g = new THREE.Group();
-    addMesh(g, new THREE.CylinderGeometry(1.05, 1.18, 0.24, 12), MAT.stoneTrim, 0, 0.12, 0);
-    [[-0.55, -0.55], [0.55, -0.55], [-0.55, 0.55], [0.55, 0.55]].forEach(([lx, lz]) => {
-      addMesh(g, new THREE.CylinderGeometry(0.11, 0.13, 1.75, 7), MAT.woodDark, lx, 0.88, lz);
+
+    // Stone foundation and timber columns supporting an open deck (weapons stay visible underneath roof).
+    addMesh(g, new THREE.CylinderGeometry(1.1, 1.25, 0.3, 12), MAT.stoneTrim, 0, 0.15, 0);
+    // Gold bands on the foundation increase with level
+    for (let i = 1; i < level; i++) {
+      addMesh(g, new THREE.CylinderGeometry(1.2 - i * 0.015, 1.22 - i * 0.015, 0.05, 12), MAT.heroGold, 0, 0.24 + i * 0.04, 0);
+    }
+    [[-0.68, -0.68], [0.68, -0.68], [-0.68, 0.68], [0.68, 0.68]].forEach(([lx, lz]) => {
+      addMesh(g, new THREE.BoxGeometry(0.28, 1.45, 0.28), MAT.stone, lx, 0.88, lz);
+      addMesh(g, new THREE.BoxGeometry(0.31, 0.1, 0.31), MAT.heroGold, lx, 1.45, lz);
     });
-    if (t.type === 'bunker') {
-      addMesh(g, new THREE.BoxGeometry(1.95, 1.85, 1.95), MAT.stone, 0, 1.28, 0);
-      addMesh(g, new THREE.BoxGeometry(2.15, 0.25, 2.15), MAT.stoneTrim, 0, 2.25, 0);
-      addBattlements(g, 1.9, 1.9, 2.52, MAT.stoneTrim);
-      addArch(g, 0.62, 0.95, 0.1, MAT.woodDark, 0, 0.55, 0.97);
-      addMesh(g, new THREE.BoxGeometry(0.3, 0.35, 0.08), MAT.windowGlow, 0, 1.75, 1.0);
+    // Main platform deck and gold trim
+    addMesh(g, new THREE.BoxGeometry(2.05, 0.3, 2.05), MAT.wood, 0, 1.68, 0);
+    addMesh(g, new THREE.BoxGeometry(2.12, 0.08, 2.12), MAT.heroGold, 0, 1.86, 0);
+
+    // Level stars plaque on front of the tower (how many gold stars = what level)
+    addMesh(g, new THREE.BoxGeometry(1.55, 0.3, 0.08), MAT.woodDark, 0, 1.64, 1.05);
+    for (let i = 0; i < level; i++) {
+      const sx = (i - (level - 1) / 2) * 0.28;
+      const star = addMesh(g, new THREE.OctahedronGeometry(0.11), MAT.heroGold, sx, 1.64, 1.11);
+      star.scale.set(1, 1, 0.45);
+    }
+
+    // Corner posts supporting roof
+    [[-0.86, -0.86], [0.86, -0.86], [-0.86, 0.86], [0.86, 0.86]].forEach(([lx, lz]) => {
+      addMesh(g, new THREE.CylinderGeometry(0.07, 0.08, 1.2, 7), MAT.woodDark, lx, 2.46, lz);
+    });
+
+    const deckY = 1.9;
+    if (type === 'cannon') {
+      // 1 barrel -> 2 barrels at cannon boost >=2 -> 3 barrels at cannon boost >=4; caliber grows too.
+      const count = 1 + (b.cannon >= 2 ? 1 : 0) + (b.cannon >= 4 ? 1 : 0);
+      const rBase = 0.18 + Math.min(0.1, b.cannon * 0.02);
+      addMesh(g, new THREE.BoxGeometry(1.1, 0.22, 0.9), MAT.woodDark, 0, deckY + 0.11, 0);
+      for (let i = 0; i < count; i++) {
+        const ox = (i - (count - 1) / 2) * (rBase * 2.5);
+        const barrel = addMesh(g, new THREE.CylinderGeometry(rBase * 0.88, rBase, 1.35, 12), MAT.cannonBall, ox, deckY + 0.42, 0.38);
+        barrel.rotation.x = Math.PI / 2 - 0.12;
+        const muzzleRing = addMesh(g, new THREE.CylinderGeometry(rBase * 0.98, rBase * 0.98, 0.1, 12), MAT.heroGold, ox, deckY + 0.34, 1.04);
+        muzzleRing.rotation.x = Math.PI / 2;
+      }
+    } else if (type === 'ice') {
+      const mainCrystal = addMesh(g, new THREE.OctahedronGeometry(0.42 + b.ice * 0.05), MAT.iceShard, 0, deckY + 0.78, 0);
+      mainCrystal.scale.set(0.85, 1.45, 0.85);
+      const orbitCount = Math.min(8, 2 + b.ice + (level - 1));
+      for (let i = 0; i < orbitCount; i++) {
+        const a = (i / orbitCount) * Math.PI * 2;
+        const shard = addMesh(g, new THREE.OctahedronGeometry(0.16), MAT.iceShard, Math.cos(a) * 0.82, deckY + 0.45 + (i % 2) * 0.18, Math.sin(a) * 0.82);
+        shard.scale.set(0.8, 1.5, 0.8);
+        shard.rotation.z = 0.25;
+      }
+      addMesh(g, new THREE.CylinderGeometry(0.5, 0.62, 0.16, 10), MAT.stoneTrim, 0, deckY + 0.08, 0);
     } else {
-      addMesh(g, new THREE.BoxGeometry(1.75, 0.34, 1.75), MAT.wood, 0, 1.75, 0);
-      addMesh(g, new THREE.BoxGeometry(1.82, 0.08, 1.82), MAT.heroGold, 0, 1.94, 0);
-      const topMat = t.type === 'cannon' ? MAT.cannonBall : t.type === 'ice' ? MAT.iceShard : MAT.roofBlue;
-      addMesh(g, new THREE.ConeGeometry(1.2, 1.25, 4), topMat, 0, 2.55, 0, 1, 1, 1, Math.PI / 4);
-      if (t.type === 'cannon') {
-        const barrel = addMesh(g, new THREE.CylinderGeometry(0.16, 0.22, 1.05, 10), MAT.cannonBall, 0, 1.95, 0.6);
-        barrel.rotation.x = Math.PI / 2;
-      } else if (t.type === 'ice') {
-        addMesh(g, new THREE.OctahedronGeometry(0.38), MAT.iceShard, 0, 3.0, 0);
-      } else {
-        addMesh(g, new THREE.CylinderGeometry(0.08, 0.08, 0.95, 6), MAT.woodDark, 0.35, 2.2, 0.35);
-        addMesh(g, new THREE.SphereGeometry(0.1, 8, 6), MAT.heroGold, 0.35, 2.7, 0.35);
+      // Crossbow / rapid ballista with growing bolt rack
+      addMesh(g, new THREE.BoxGeometry(0.95, 0.18, 0.95), MAT.woodDark, 0, deckY + 0.09, 0);
+      const stock = addMesh(g, new THREE.BoxGeometry(0.16, 0.16, 1.35), MAT.wood, 0, deckY + 0.28, 0.18);
+      stock.rotation.x = -0.12;
+      const limb = addMesh(g, new THREE.BoxGeometry(1.45, 0.1, 0.12), MAT.heroGold, 0, deckY + 0.34, 0.62);
+      limb.rotation.z = 0.04;
+      const bolts = Math.min(7, 2 + b.arrow);
+      for (let i = 0; i < bolts; i++) {
+        const bx = -0.62 + (i % 4) * 0.12, bz = -0.25 + Math.floor(i / 4) * 0.16;
+        addMesh(g, new THREE.CylinderGeometry(0.025, 0.025, 0.68, 5), MAT.arrow, bx, deckY + 0.42, bz);
+      }
+    }
+
+    // Roof pyramid + spire ornaments scale with level and branch color
+    const roofMat = type === 'cannon' ? MAT.roofWood : type === 'ice' ? MAT.iceShard : MAT.roofBlue;
+    const roofRadius = 1.42;
+    const roof = addMesh(g, new THREE.ConeGeometry(roofRadius, 1.25 + level * 0.06, 4), roofMat, 0, 3.52 + level * 0.03, 0, 1, 1, 1, Math.PI / 4);
+    roof.castShadow = true;
+    // Gold cornice band on roof eaves (level >= 2)
+    if (level >= 2) {
+      addMesh(g, new THREE.BoxGeometry(2.08, 0.09, 2.08), MAT.heroGold, 0, 2.96, 0, 1, 1, 1, 0);
+    }
+    if (level >= 3) {
+      // Four gold corner spires on roof corners
+      [[-0.95, -0.95], [0.95, -0.95], [-0.95, 0.95], [0.95, 0.95]].forEach(([cx, cz]) => {
+        addMesh(g, new THREE.ConeGeometry(0.11, 0.42, 5), MAT.heroGold, cx, 3.2, cz);
+      });
+    }
+    // Spire finial
+    addMesh(g, new THREE.CylinderGeometry(0.045, 0.055, 0.5, 6), MAT.heroGold, 0, 4.42 + level * 0.05, 0);
+    addMesh(g, new THREE.OctahedronGeometry(0.18 + level * 0.02), level >= 4 ? MAT.iceShard : MAT.heroGold, 0, 4.76 + level * 0.05, 0);
+    if (level >= 5) {
+      // Max-level royal halo ring and crown points
+      const halo = new THREE.Mesh(new THREE.TorusGeometry(0.48, 0.045, 8, 28), MAT.heroGold);
+      halo.rotation.x = Math.PI / 2;
+      halo.position.set(0, 4.95, 0);
+      g.add(halo);
+      for (let i = 0; i < 4; i++) {
+        const a = i * Math.PI / 2 + Math.PI / 4;
+        addMesh(g, new THREE.ConeGeometry(0.08, 0.32, 4), MAT.heroGold, Math.cos(a) * 0.3, 4.38, Math.sin(a) * 0.3);
       }
     }
     g.position.set(t.x, 0, t.z);
+    const sizeScale = 1 + (level - 1) * 0.11;
+    g.scale.setScalar(sizeScale);
     makeShadow(g);
     worldGroup.add(g);
     t.mesh = g;
@@ -1324,8 +1521,8 @@
       },
       keep: { x: 0, z: -7.2, hp: 560, maxHp: 560 },
       mines: [
-        { id: 'm1', x: -11.5, z: -16.5, unlocked: true, level: 1, tableX: -7.2, tableZ: -13.8, stored: 14, maxStore: 220, timer: 0, rate: 1.5, miner: false },
-        { id: 'm2', x: 11.5, z: -16.5, unlocked: false, level: 1, tableX: 7.2, tableZ: -13.8, stored: 0, maxStore: 240, timer: 0, rate: 1.3, miner: false }
+        { id: 'm1', x: -11.5, z: -16.5, unlocked: true, level: 1, tableX: -7.2, tableZ: -13.8, stored: 5, maxStore: 90, timer: 0, rate: 2.6, miner: false, inFlight: 0, collectCd: 0 },
+        { id: 'm2', x: 11.5, z: -16.5, unlocked: false, level: 1, tableX: 7.2, tableZ: -13.8, stored: 0, maxStore: 100, timer: 0, rate: 2.3, miner: false, inFlight: 0, collectCd: 0 }
       ],
       barracks: [
         { id: 'b_c', yard: 'center', x: -2.8, z: -5.0, unlocked: false, level: 1, timer: 0, interval: 4.6, mesh: null },
@@ -1335,20 +1532,20 @@
         { id: 'b_rf', yard: 'rightFront', x: 14,  z: 8.5, unlocked: false, level: 1, timer: 0, interval: 3.8, mesh: null }
       ],
       towers: [
-        { id: 't_cl', yard: 'center', x: -7, z: 3, built: false, type: 'arrow', level: 1, cd: 0, hp: 0, maxHp: 0, mesh: null },
-        { id: 't_cr', yard: 'center', x: 7,  z: 3, built: false, type: 'arrow', level: 1, cd: 0, hp: 0, maxHp: 0, mesh: null },
-        { id: 't_ll', yard: 'left',   x: -21, z: 3, built: false, type: 'arrow', level: 1, cd: 0, hp: 0, maxHp: 0, mesh: null },
-        { id: 't_rr', yard: 'right',  x: 21,  z: 3, built: false, type: 'arrow', level: 1, cd: 0, hp: 0, maxHp: 0, mesh: null },
-        { id: 't_fl', yard: 'front',  x: -4, z: 16, built: false, type: 'arrow', level: 1, cd: 0, hp: 0, maxHp: 0, mesh: null },
-        { id: 't_fr', yard: 'front',  x: 4,  z: 16, built: false, type: 'arrow', level: 1, cd: 0, hp: 0, maxHp: 0, mesh: null },
-        { id: 't_lfl', yard: 'leftFront',  x: -18, z: 16, built: false, type: 'arrow', level: 1, cd: 0, hp: 0, maxHp: 0, mesh: null },
-        { id: 't_lfr', yard: 'leftFront',  x: -10, z: 16, built: false, type: 'arrow', level: 1, cd: 0, hp: 0, maxHp: 0, mesh: null },
-        { id: 't_rfl', yard: 'rightFront', x: 10,  z: 16, built: false, type: 'arrow', level: 1, cd: 0, hp: 0, maxHp: 0, mesh: null },
-        { id: 't_rfr', yard: 'rightFront', x: 18,  z: 16, built: false, type: 'arrow', level: 1, cd: 0, hp: 0, maxHp: 0, mesh: null }
+        { id: 't_cl', yard: 'center', x: -7, z: 3, built: false, type: 'arrow', level: 1, cd: 0, hp: 0, maxHp: 220, mesh: null },
+        { id: 't_cr', yard: 'center', x: 7,  z: 3, built: false, type: 'arrow', level: 1, cd: 0, hp: 0, maxHp: 220, mesh: null },
+        { id: 't_ll', yard: 'left',   x: -21, z: 3, built: false, type: 'arrow', level: 1, cd: 0, hp: 0, maxHp: 220, mesh: null },
+        { id: 't_rr', yard: 'right',  x: 21,  z: 3, built: false, type: 'arrow', level: 1, cd: 0, hp: 0, maxHp: 220, mesh: null },
+        { id: 't_fl', yard: 'front',  x: -4, z: 16, built: false, type: 'arrow', level: 1, cd: 0, hp: 0, maxHp: 220, mesh: null },
+        { id: 't_fr', yard: 'front',  x: 4,  z: 16, built: false, type: 'arrow', level: 1, cd: 0, hp: 0, maxHp: 220, mesh: null },
+        { id: 't_lfl', yard: 'leftFront',  x: -18, z: 16, built: false, type: 'arrow', level: 1, cd: 0, hp: 0, maxHp: 220, mesh: null },
+        { id: 't_lfr', yard: 'leftFront',  x: -10, z: 16, built: false, type: 'arrow', level: 1, cd: 0, hp: 0, maxHp: 220, mesh: null },
+        { id: 't_rfl', yard: 'rightFront', x: 10,  z: 16, built: false, type: 'arrow', level: 1, cd: 0, hp: 0, maxHp: 220, mesh: null },
+        { id: 't_rfr', yard: 'rightFront', x: 18,  z: 16, built: false, type: 'arrow', level: 1, cd: 0, hp: 0, maxHp: 220, mesh: null }
       ],
       workers: [], collectorsUnlocked: false,
       pads: [], allies: [], enemies: [], projectiles: [], coins: [], flyingCoins: [], corpses: [], particles: [],
-      walls: [], blockers: [],
+      walls: [], blockers: [], fences: new Map(), repairHintCd: 0, fenceWarnCd: 0, towerWarnCd: 0,
       wave: 0, maxWaves: 10, waveState: 'prep', waveTimer: 7, spawnQueue: [], spawnTimer: 0,
       activeTowerChoice: null
     };
@@ -1361,54 +1558,110 @@
     updateHUD();
   }
 
-  // Shared fence layout for mesh + collision. edge: 'solid' | 'gap' | 'none'
+  // Shared fence layout: every outer boundary run has a gate ('gap'); shared interior edges open ('none').
   function forEachFenceEdge(emit) {
     const y = state.yards;
     const edge = (yard, side, style) => {
       if (style === 'none') return;
       if (!yard.unlocked && yard.id !== 'center') return;
       const x = yard.x, z = yard.z, w = yard.w, h = yard.h;
-      if (side === 'n') emit(x, z, x + w, z, style === 'gap');
-      if (side === 's') emit(x, z + h, x + w, z + h, style === 'gap');
-      if (side === 'w') emit(x, z, x, z + h, style === 'gap');
-      if (side === 'e') emit(x + w, z, x + w, z + h, style === 'gap');
+      const key = yard.id + '_' + side;
+      if (side === 'n') emit(key, x, z, x + w, z);
+      if (side === 's') emit(key, x, z + h, x + w, z + h);
+      if (side === 'w') emit(key, x, z, x, z + h);
+      if (side === 'e') emit(key, x + w, z, x + w, z + h);
     };
 
     edge(y.center, 'n', 'gap');
     edge(y.center, 's', y.front.unlocked ? 'none' : 'gap');
-    edge(y.center, 'w', y.left.unlocked ? 'none' : 'solid');
-    edge(y.center, 'e', y.right.unlocked ? 'none' : 'solid');
+    edge(y.center, 'w', y.left.unlocked ? 'none' : 'gap');
+    edge(y.center, 'e', y.right.unlocked ? 'none' : 'gap');
 
     if (y.left.unlocked) {
       edge(y.left, 'n', 'gap');
-      edge(y.left, 's', y.leftFront.unlocked ? 'none' : 'solid');
-      edge(y.left, 'w', 'solid');
-      edge(y.left, 'e', 'gap');
+      edge(y.left, 's', y.leftFront.unlocked ? 'none' : 'gap');
+      edge(y.left, 'w', 'gap');
     }
     if (y.right.unlocked) {
       edge(y.right, 'n', 'gap');
-      edge(y.right, 's', y.rightFront.unlocked ? 'none' : 'solid');
-      edge(y.right, 'e', 'solid');
-      edge(y.right, 'w', 'gap');
+      edge(y.right, 's', y.rightFront.unlocked ? 'none' : 'gap');
+      edge(y.right, 'e', 'gap');
     }
     if (y.front.unlocked) {
-      edge(y.front, 'n', 'none');
       edge(y.front, 's', 'gap');
-      edge(y.front, 'w', y.leftFront.unlocked ? 'none' : 'solid');
-      edge(y.front, 'e', y.rightFront.unlocked ? 'none' : 'solid');
+      edge(y.front, 'w', y.leftFront.unlocked ? 'none' : 'gap');
+      edge(y.front, 'e', y.rightFront.unlocked ? 'none' : 'gap');
     }
     if (y.leftFront.unlocked) {
-      edge(y.leftFront, 'n', 'gap');
       edge(y.leftFront, 's', 'gap');
-      edge(y.leftFront, 'w', 'solid');
-      edge(y.leftFront, 'e', y.front.unlocked ? 'gap' : 'solid');
+      edge(y.leftFront, 'w', 'gap');
+      edge(y.leftFront, 'e', y.front.unlocked ? 'none' : 'gap');
     }
     if (y.rightFront.unlocked) {
-      edge(y.rightFront, 'n', 'gap');
       edge(y.rightFront, 's', 'gap');
-      edge(y.rightFront, 'e', 'solid');
-      edge(y.rightFront, 'w', y.front.unlocked ? 'gap' : 'solid');
+      edge(y.rightFront, 'e', 'gap');
+      edge(y.rightFront, 'w', y.front.unlocked ? 'none' : 'gap');
     }
+  }
+
+  function fenceMaxHpForLevel(level = 1) {
+    return 240 + (level - 1) * 120;
+  }
+
+  function fenceUpgradeCost(level = 1) {
+    return { 1: 40, 2: 65, 3: 95, 4: 135 }[level] || 45;
+  }
+
+  function ensureFenceRecord(key, x1, z1, x2, z2) {
+    let f = state.fences.get(key);
+    if (!f) {
+      f = { id: key, x1, z1, x2, z2, gap: true, level: 1, hp: fenceMaxHpForLevel(1), maxHp: fenceMaxHpForLevel(1), broken: false, midX: (x1 + x2) / 2, midZ: (z1 + z2) / 2, repairCd: 0 };
+      state.fences.set(key, f);
+    }
+    return f;
+  }
+
+  function fenceSpotNearWall(f, wantInward = true) {
+    // Put fence upgrade/rebuild pads near the side of the fence, off the central gate road.
+    const dx = f.x2 - f.x1, dz = f.z2 - f.z1, len = Math.hypot(dx, dz) || 1;
+    const ux = dx / len, uz = dz / len;
+    const mx = f.midX - ux * (len * 0.32), mz = f.midZ - uz * (len * 0.32);
+    const toKX = state.keep.x - mx, toKZ = state.keep.z - mz, kl = Math.hypot(toKX, toKZ) || 1;
+    const sign = wantInward ? 1 : -1;
+    for (const inward of [1.9, -1.9, 2.8, -2.8]) {
+      const px = mx + (toKX / kl) * inward * sign, pz = mz + (toKZ / kl) * inward * sign;
+      if (!hitsSolid(px, pz, 0.62)) return { x: px, z: pz };
+    }
+    return { x: mx, z: mz };
+  }
+
+  function fenceRebuildSpot(f) {
+    return fenceSpotNearWall(f, true);
+  }
+
+  function buildBrokenFenceSegment(x1, z1, x2, z2) {
+    const g = new THREE.Group();
+    const dx = x2 - x1, dz = z2 - z1, len = Math.hypot(dx, dz);
+    const ang = Math.atan2(dx, dz);
+    for (let i = 0; i <= 6; i++) {
+      const u = i / 6;
+      if (u > 0.25 && u < 0.75) continue; // central gate area smashed wide open
+      const stump = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.15, 0.36, 6), MAT.woodDark);
+      stump.position.set(x1 + dx * u, 0.18, z1 + dz * u);
+      stump.rotation.z = (i % 2 ? 0.18 : -0.2);
+      g.add(stump);
+    }
+    // Fallen broken rails lying flat on the ground
+    for (let i = 0; i < 3; i++) {
+      const u = 0.15 + i * 0.32;
+      const plank = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.1, 1.6), MAT.wood);
+      plank.position.set(x1 + dx * u + 0.5, 0.07, z1 + dz * u - 0.3);
+      plank.rotation.y = ang + (i % 2 ? 0.9 : -0.7);
+      g.add(plank);
+    }
+    makeShadow(g);
+    worldGroup.add(g);
+    return g;
   }
 
   function syncCourtyardFences() {
@@ -1416,7 +1669,11 @@
     state.fenceGroup = new THREE.Group();
     const prevWG = worldGroup;
     worldGroup = state.fenceGroup;
-    forEachFenceEdge((x1, z1, x2, z2, gap) => buildFenceSegment(x1, z1, x2, z2, gap));
+    forEachFenceEdge((key, x1, z1, x2, z2) => {
+      const f = ensureFenceRecord(key, x1, z1, x2, z2);
+      if (f.broken) buildBrokenFenceSegment(x1, z1, x2, z2);
+      else buildFenceSegment(x1, z1, x2, z2, true, f.level || 1);
+    });
     worldGroup = prevWG;
     worldGroup.add(state.fenceGroup);
     rebuildColliders();
@@ -1427,24 +1684,32 @@
   const FENCE_HALF = 0.14;
   const MAP_BOUNDS = { minX: -28, maxX: 28, minZ: -18, maxZ: 36 };
 
-  function pushFenceWall(x1, z1, x2, z2, gapCenter = false) {
+  function pushFenceWall(x1, z1, x2, z2, gapCenter = false, fenceId = null) {
     const dx = x2 - x1, dz = z2 - z1, len = Math.hypot(dx, dz);
     if (len < 0.01) return;
     if (!gapCenter) {
-      state.walls.push({ x1, z1, x2, z2 });
+      state.walls.push({ x1, z1, x2, z2, fenceId, gate: false });
       return;
     }
     const ux = dx / len, uz = dz / len;
     const mx = (x1 + x2) / 2, mz = (z1 + z2) / 2;
-    state.walls.push({ x1, z1, x2: mx - ux * FENCE_GAP, z2: mz - uz * FENCE_GAP });
-    state.walls.push({ x1: mx + ux * FENCE_GAP, z1: mz + uz * FENCE_GAP, x2, z2 });
+    state.walls.push({ x1, z1, x2: mx - ux * FENCE_GAP, z2: mz - uz * FENCE_GAP, fenceId, gate: false });
+    state.walls.push({ x1: mx + ux * FENCE_GAP, z1: mz + uz * FENCE_GAP, x2, z2, fenceId, gate: false });
+    // Closed gate door leaf spans the gateway: blocks monsters, hero/allies pass freely.
+    state.walls.push({ x1: mx - ux * FENCE_GAP, z1: mz - uz * FENCE_GAP, x2: mx + ux * FENCE_GAP, z2: mz + uz * FENCE_GAP, fenceId, gate: true });
   }
 
   function rebuildColliders() {
     if (!state) return;
     state.walls = [];
     state.blockers = [];
-    forEachFenceEdge((x1, z1, x2, z2, gap) => pushFenceWall(x1, z1, x2, z2, gap));
+    state.activeFences = [];
+    state.fences.forEach(f => { f.active = false; });
+    forEachFenceEdge((key, x1, z1, x2, z2) => {
+      const f = ensureFenceRecord(key, x1, z1, x2, z2);
+      f.active = true;
+      if (!f.broken) { pushFenceWall(x1, z1, x2, z2, true, f.id); state.activeFences.push(f); }
+    });
 
     state.blockers.push({ x: state.keep.x, z: state.keep.z, r: 1.75 });
     state.mines.forEach(m => {
@@ -1456,7 +1721,7 @@
       if (b.unlocked) state.blockers.push({ x: b.x, z: b.z, r: 1.15 });
     });
     state.towers.forEach(t => {
-      if (t.built) state.blockers.push({ x: t.x, z: t.z, r: 1.05 });
+      if (t.built) state.blockers.push({ x: t.x, z: t.z, r: 1.05 + ((t.level || 1) - 1) * 0.08 });
     });
     rebuildNavFields();
   }
@@ -1474,8 +1739,8 @@
         const x = MAP_BOUNDS.minX + cx * NAV.cell;
         const z = MAP_BOUNDS.minZ + cz * NAV.cell;
         const i = cz * NAV.cols + cx;
-        NAV.passable[i] = hitsSolid(x, z, 0.46) ? 0 : 1;
-        NAV.passableWide[i] = hitsSolid(x, z, 0.7) ? 0 : 1;
+        NAV.passable[i] = hitsSolid(x, z, 0.46, true) ? 0 : 1;
+        NAV.passableWide[i] = hitsSolid(x, z, 0.7, true) ? 0 : 1;
       }
     }
   }
@@ -1507,12 +1772,12 @@
     return bz * NAV.cols + bx;
   }
 
-  function canPassStraight(x1, z1, x2, z2, radius) {
+  function canPassStraight(x1, z1, x2, z2, radius, ignoreGates = false) {
     const d = Math.hypot(x2 - x1, z2 - z1);
     const steps = Math.max(1, Math.ceil(d / 0.4));
     for (let i = 1; i <= steps; i++) {
       const t = i / steps;
-      if (hitsSolid(x1 + (x2 - x1) * t, z1 + (z2 - z1) * t, radius)) return false;
+      if (hitsSolid(x1 + (x2 - x1) * t, z1 + (z2 - z1) * t, radius, ignoreGates)) return false;
     }
     return true;
   }
@@ -1614,7 +1879,7 @@
     return pts;
   }
 
-  function smoothWaypoints(sx, sz, pts, radius) {
+  function smoothWaypoints(sx, sz, pts, radius, ignoreGates = false) {
     if (!pts.length) return pts;
     const out = [];
     let cx = sx, cz = sz, idx = 0;
@@ -1624,7 +1889,7 @@
       const maxLook = Math.min(pts.length - 1, idx + 12);
       for (let i = idx; i <= maxLook; i++) {
         const [px, pz] = pts[i];
-        if (canPassStraight(cx, cz, px, pz, radius)) best = i;
+        if (canPassStraight(cx, cz, px, pz, radius, ignoreGates)) best = i;
       }
       out.push(pts[best]);
       cx = pts[best][0]; cz = pts[best][1];
@@ -1634,6 +1899,7 @@
   }
 
   function navigateUnit(ent, tx, tz, spd, dt, radius, mesh, curveAmp = 0) {
+    const passGate = !!ent.canPassGate;
     const distGoal = Math.hypot(tx - ent.x, tz - ent.z);
     if (distGoal < 0.05) return;
 
@@ -1641,7 +1907,7 @@
     ent.losTimer = (ent.losTimer ?? 0) - dt;
     if (ent.losTimer <= 0) {
       ent.losTimer = 0.15;
-      ent.losOk = distGoal < 7.5 && canPassStraight(ent.x, ent.z, tx, tz, radius);
+      ent.losOk = distGoal < 7.5 && canPassStraight(ent.x, ent.z, tx, tz, radius, passGate);
     }
 
     let wx = tx, wz = tz;
@@ -1651,7 +1917,7 @@
       const pathDone = !ent.navPath || ent.navIdx >= ent.navPath.length;
       if (ent.navTimer <= 0 || goalShift > 3.0 || (pathDone && distGoal > 1.6)) {
         const raw = findPathAStar(ent.x, ent.z, tx, tz, radius);
-        ent.navPath = smoothWaypoints(ent.x, ent.z, raw, radius);
+        ent.navPath = smoothWaypoints(ent.x, ent.z, raw, radius, passGate);
         ent.navIdx = 0;
         ent.navGoalX = tx; ent.navGoalZ = tz;
         ent.navTimer = 1.0 + Math.random() * 0.7;
@@ -1677,13 +1943,13 @@
       const cdx = dx - dz * wave, cdz = dz + dx * wave;
       const cl = Math.hypot(cdx, cdz) || 1;
       const mx = (cdx / cl) * step, mz = (cdz / cl) * step;
-      if (!hitsSolid(ent.x + mx, ent.z + mz, radius)) {
+      if (!hitsSolid(ent.x + mx, ent.z + mz, radius, passGate)) {
         dx = cdx / cl; dz = cdz / cl;
       }
     }
 
     const ox = ent.x, oz = ent.z;
-    moveWithCollision(ent, dx * step, dz * step, radius);
+    moveWithCollision(ent, dx * step, dz * step, radius, passGate);
     const moved = Math.hypot(ent.x - ox, ent.z - oz);
     if (mesh && moved > 1e-5) mesh.rotation.y = Math.atan2(ent.x - ox, ent.z - oz);
 
@@ -1697,7 +1963,7 @@
     }
   }
 
-  function hitsSolid(x, z, radius) {
+  function hitsSolid(x, z, radius, ignoreGates = false) {
     if (x - radius < MAP_BOUNDS.minX || x + radius > MAP_BOUNDS.maxX) return true;
     if (z - radius < MAP_BOUNDS.minZ || z + radius > MAP_BOUNDS.maxZ) return true;
     for (let i = 0; i < state.blockers.length; i++) {
@@ -1708,6 +1974,7 @@
     const need = radius + FENCE_HALF, need2 = need * need;
     for (let i = 0; i < state.walls.length; i++) {
       const w = state.walls[i];
+      if (ignoreGates && w.gate) continue;
       const dx = w.x2 - w.x1, dz = w.z2 - w.z1;
       const len2 = dx * dx + dz * dz;
       if (len2 < 1e-8) continue;
@@ -1719,7 +1986,7 @@
     return false;
   }
 
-  function separateFromSolids(ent, radius) {
+  function separateFromSolids(ent, radius, ignoreGates = false) {
     for (let i = 0; i < state.blockers.length; i++) {
       const b = state.blockers[i];
       const dx = ent.x - b.x, dz = ent.z - b.z;
@@ -1735,6 +2002,7 @@
     const need = radius + FENCE_HALF;
     for (let i = 0; i < state.walls.length; i++) {
       const w = state.walls[i];
+      if (ignoreGates && w.gate) continue;
       const sx = w.x2 - w.x1, sz = w.z2 - w.z1;
       const len2 = sx * sx + sz * sz;
       if (len2 < 1e-8) continue;
@@ -1759,20 +2027,21 @@
     ent.z = Math.max(MAP_BOUNDS.minZ + radius, Math.min(MAP_BOUNDS.maxZ - radius, ent.z));
   }
 
-  function moveWithCollision(ent, dx, dz, radius) {
-    separateFromSolids(ent, radius);
+  function moveWithCollision(ent, dx, dz, radius, ignoreGates = false) {
+    const passGate = ignoreGates || !!ent.canPassGate;
+    separateFromSolids(ent, radius, passGate);
     if (dx === 0 && dz === 0) return false;
     const nx = ent.x + dx, nz = ent.z + dz;
-    if (!hitsSolid(nx, nz, radius)) {
+    if (!hitsSolid(nx, nz, radius, passGate)) {
       ent.x = nx; ent.z = nz;
       return true;
     }
     let moved = false;
-    if (dx !== 0 && !hitsSolid(ent.x + dx, ent.z, radius)) {
+    if (dx !== 0 && !hitsSolid(ent.x + dx, ent.z, radius, passGate)) {
       ent.x += dx;
       moved = true;
     }
-    if (dz !== 0 && !hitsSolid(ent.x, ent.z + dz, radius)) {
+    if (dz !== 0 && !hitsSolid(ent.x, ent.z + dz, radius, passGate)) {
       ent.z += dz;
       moved = true;
     }
@@ -1783,7 +2052,7 @@
       for (const [ox, oz] of options) {
         const l = Math.hypot(ox, oz) || 1;
         const tx = (ox / l) * Math.hypot(dx, dz), tz = (oz / l) * Math.hypot(dx, dz);
-        if (!hitsSolid(ent.x + tx, ent.z + tz, radius)) {
+        if (!hitsSolid(ent.x + tx, ent.z + tz, radius, passGate)) {
           ent.x += tx; ent.z += tz;
           return true;
         }
@@ -1858,14 +2127,34 @@
 
     s.towers.forEach(t => {
       if (!s.yards[t.yard].unlocked) return;
-      if (!t.built) pads.push({ id: 'p_' + t.id, x: t.x, z: t.z + 1.5, cost: 35, paid: 0, icon: 'arrow', kind: 'tower_build', target: t, charge: 0 });
-      else if (t.level === 1) pads.push({ id: 'p_up_' + t.id, x: t.x, z: t.z + 1.5, cost: 0, paid: 0, icon: 'star', kind: 'tower_branch', target: t, charge: 0 });
+      if (!t.built) {
+        const px = t.x, pz = hitsSolid(t.x, t.z + 1.5, 0.5) ? t.z - 2.4 : t.z + 1.5;
+        pads.push({ id: 'p_' + t.id, x: px, z: pz, cost: 35, paid: 0, icon: 'arrow', kind: 'tower_build', target: t, charge: 0 });
+      } else if (t.level < 5) {
+        const pz = t.z + 2.2 + (t.level - 1) * 0.12;
+        const finalZ = hitsSolid(t.x, pz, 0.45) ? t.z - 2.7 : pz;
+        pads.push({ id: 'p_up_' + t.id, x: t.x, z: finalZ, cost: 0, paid: 0, icon: 'star', kind: 'tower_branch', target: t, charge: 0 });
+      }
+    });
+
+    // Fence & gate: broken -> rebuild pad; intact below Lv5 -> fence upgrade pad off the main gate road.
+    forEachFenceEdge((key, x1, z1, x2, z2) => {
+      const f = s.fences.get(key);
+      if (!f) return;
+      if (f.broken) {
+        const spot = fenceRebuildSpot(f);
+        const cost = 45 + ((f.level || 1) - 1) * 12;
+        pads.push({ id: 'p_f_' + key, x: spot.x, z: spot.z, cost, paid: 0, icon: 'land', kind: 'fence_rebuild', target: f, charge: 0 });
+      } else if ((f.level || 1) < 5) {
+        const spot = fenceSpotNearWall(f, true);
+        pads.push({ id: 'p_fu_' + key, x: spot.x, z: spot.z, cost: fenceUpgradeCost(f.level), paid: 0, icon: 'land-up', kind: 'fence_upgrade', target: f, charge: 0 });
+      }
     });
 
     if (s.pads.length) {
       pads.forEach(np => {
         const old = s.pads.find(op => op.id === np.id);
-        if (old) { np.paid = old.paid; np.charge = old.charge; }
+        if (old) { np.paid = old.paid; np.charge = old.charge; np.lockUntilExit = !!old.lockUntilExit; }
       });
     }
     pads.forEach(p => createPadMesh(p));
@@ -1961,33 +2250,43 @@
   }
 
   function openTowerChoice(tower) {
-    if (state.activeTowerChoice && state.activeTowerChoice.tower === tower) return;
-    state.activeTowerChoice = { tower };
+    if (!tower || !tower.built || (tower.level || 1) >= 5) { closeTowerChoice(); return; }
+    if (state.activeTowerChoice && state.activeTowerChoice.tower === tower && state.activeTowerChoice.level === tower.level) return;
+    state.activeTowerChoice = { tower, level: tower.level };
     branchLayer.innerHTML = '';
+    const nextLv = tower.level + 1;
+    const b = towerBoosts(tower);
     const opts = [
-      { type: 'cannon', icon: 'cannon', label: '火炮塔', cost: 75, dx: -58, dy: -46 },
-      { type: 'ice',    icon: 'snowflake', label: '寒霜塔', cost: 70, dx: 0,   dy: -70 },
-      { type: 'bunker', icon: 'shield', label: '护卫堡', cost: 80, dx: 58,  dy: -46 }
+      { type: 'arrow',  icon: 'arrow',     label: `连弩强化（Lv.${nextLv}，攻速/多重箭）`, short: `连弩 ${b.arrow}→${b.arrow + 1}`, cost: towerUpgradeCost(tower, 'arrow'),  dx: -62, dy: -48 },
+      { type: 'cannon', icon: 'cannon',    label: `火炮强化（Lv.${nextLv}，范围轰炸）`,     short: `火炮 ${b.cannon}→${b.cannon + 1}`, cost: towerUpgradeCost(tower, 'cannon'), dx: 0,   dy: -78 },
+      { type: 'ice',    icon: 'snowflake', label: `寒冰强化（Lv.${nextLv}，减速冻结）`,     short: `寒冰 ${b.ice}→${b.ice + 1}`,  cost: towerUpgradeCost(tower, 'ice'),    dx: 62,  dy: -48 }
     ];
     opts.forEach(o => {
       const btn = document.createElement('button');
       btn.className = 'branch-btn';
-      btn.innerHTML = `<span class="b-ico">${iconSvg(o.icon)}</span><span class="b-cost">${o.cost}</span>`;
+      btn.innerHTML = `<span class="b-ico">${iconSvg(o.icon)}</span><span class="b-name">${o.short}</span><span class="b-cost">${o.cost}</span>`;
       btn.setAttribute('aria-label', `${o.label}，${o.cost} 金币`);
       btn.title = o.label;
       btn.onclick = ev => {
         ev.stopPropagation();
-        if (state.hero.gold < o.cost) {
+        if (tower.level >= 5) { closeTowerChoice(); rebuildPads(); return; }
+        const cost = towerUpgradeCost(tower, o.type);
+        if (state.hero.gold < cost) {
           SFX.error();
-          showBanner(`金币不足！需要 ${o.cost}`, 1.3);
+          showBanner(`金币不足！升级需要 ${cost} 金币`, 1.3);
           return;
         }
-        state.hero.gold -= o.cost;
-        tower.type = o.type; tower.level = 2;
-        if (o.type === 'bunker') { tower.maxHp = 450; tower.hp = 450; }
+        state.hero.gold -= cost;
+        tower.level = Math.min(5, tower.level + 1);
+        b[o.type] = (b[o.type] || 0) + 1;
+        tower.type = o.type; // dominant visual & main projectile follow what you reinforced; previous boost effects still stack
+        tower.maxHp = towerBaseMaxHp(tower.type, tower.level);
+        tower.hp = tower.maxHp;
         createTowerMesh(tower);
-        spawnDust3D(tower.x, tower.z, 10);
+        rebuildColliders();
+        spawnDust3D(tower.x, tower.z, 14);
         SFX.build();
+        showBanner(`炮塔升至 Lv.${tower.level}：${o.short}，效果叠加增强！`, 2.0);
         closeTowerChoice();
         rebuildPads();
       };
@@ -2092,12 +2391,12 @@
     const curvePhase = Math.random() * Math.PI * 2;
     const wS = 1 + (state.wave - 1) * 0.13;
     const cfg = {
-      grunt:   { hp: 36 * wS,          spd: 2.7,  dmg: 8,  rng: 1.0,  rate: 0.9,  rew: 6,   elite: false },
-      wolf:    { hp: 28 * wS,          spd: 4.4,  dmg: 7,  rng: 0.95, rate: 0.7,  rew: 7,   elite: false },
-      giant:   { hp: 180 * wS,         spd: 1.8,  dmg: 20, rng: 1.25, rate: 1.4,  rew: 22,  elite: true },
-      thief:   { hp: 62 * wS,          spd: 4.8,  dmg: 5,  rng: 0.9,  rate: 0.8,  rew: 40,  elite: true },
-      warlord: { hp: 280 + state.wave * 28, spd: 2.1, dmg: 26, rng: 1.4, rate: 1.2, rew: 65, elite: true },
-      boss:    { hp: 720 + state.wave * 50, spd: 1.65, dmg: 38, rng: 1.7, rate: 1.45, rew: 150, elite: true }
+      grunt:   { hp: 36 * wS,          spd: 2.7,  dmg: 8,  rng: 1.0,  rate: 0.9,  rew: 3,   elite: false },
+      wolf:    { hp: 28 * wS,          spd: 4.4,  dmg: 7,  rng: 0.95, rate: 0.7,  rew: 3,   elite: false },
+      giant:   { hp: 180 * wS,         spd: 1.8,  dmg: 20, rng: 1.25, rate: 1.4,  rew: 10,  elite: true },
+      thief:   { hp: 62 * wS,          spd: 4.8,  dmg: 5,  rng: 0.9,  rate: 0.8,  rew: 12,  elite: true },
+      warlord: { hp: 280 + state.wave * 28, spd: 2.1, dmg: 26, rng: 1.4, rate: 1.2, rew: 20, elite: true },
+      boss:    { hp: 720 + state.wave * 50, spd: 1.65, dmg: 38, rng: 1.7, rate: 1.45, rew: 40, elite: true }
     }[kind];
     state.enemies.push({
       kind, lane, laneX, laneRoadX: LANE_BASE_X[lane], formOffset, passedRally: false,
@@ -2133,7 +2432,7 @@
     const rallyZ = 12.0 - row * 1.4;
 
     state.allies.push({
-      barracksId: b.id, slotIndex: slot,
+      barracksId: b.id, slotIndex: slot, canPassGate: true,
       x: b.x + (col * 0.45), z: b.z + 1.2,
       hp, maxHp: hp, dmg: 16 + (b.level - 1) * 9, speed: 4.6, cd: 0, flash: 0,
       laneOffset: rallyX, yard: b.yard, laneKey, rallyX, rallyZ,
@@ -2149,15 +2448,27 @@
       window.KingdomModels?.retire(en.mesh);
       worldGroup.remove(en.mesh);
       SFX.kill();
-      const cnt = Math.min(7, Math.max(1, Math.ceil(en.reward / 6)));
-      const each = Math.ceil(en.reward / cnt);
+      // Drop physical 1-gold coins that scatter on the ground for the player to pick up one by one.
+      const cnt = Math.max(1, Math.min(40, Math.round(en.reward)));
+      const baseVal = en.reward >= cnt * 2 ? 2 : 1;
+      const totalVal = baseVal * cnt;
       for (let i = 0; i < cnt; i++) {
-        const a = Math.random() * Math.PI * 2, d = 0.3 + Math.random() * 1.1;
+        const a = (i / cnt) * Math.PI * 2 + Math.random() * 0.5, d = 0.3 + Math.random() * 0.6;
         const cm = new THREE.Mesh(GEO.coin, GEO.coinMats);
         const cx = en.x + Math.cos(a) * d, cz = en.z + Math.sin(a) * d;
         cm.position.set(cx, 0.25, cz); cm.castShadow = true;
         worldGroup.add(cm);
-        state.coins.push({ x: cx, z: cz, val: i === 0 ? Math.max(1, en.reward - each * (cnt - 1)) : each, pop: 1, mesh: cm });
+        state.coins.push({
+          x: cx, z: cz, val: baseVal,
+          vx: Math.cos(a) * (2.2 + Math.random() * 2.4),
+          vz: Math.sin(a) * (2.2 + Math.random() * 2.4),
+          pop: 1, mesh: cm
+        });
+      }
+      // Bound uncollected ground coins by retiring oldest if the field gets flooded.
+      while (state.coins.length > 420) {
+        const old = state.coins.shift();
+        if (old?.mesh) worldGroup.remove(old.mesh);
       }
     }
   }
@@ -2172,11 +2483,12 @@
     }
   }
 
-  function spawnFlyingCoin3D(sx, sy, sz, tx, ty, tz, followHero = false) {
+  function spawnFlyingCoin3D(sx, sy, sz, tx, ty, tz, followHero = false, onArrive = null, dur = 0.22) {
     const m = new THREE.Mesh(GEO.coin, GEO.coinMats);
     m.position.set(sx, sy, sz);
+    m.scale.setScalar(1.05);
     worldGroup.add(m);
-    state.flyingCoins.push({ sx, sy, sz, tx, ty, tz, t: 0, dur: 0.22, followHero, mesh: m });
+    state.flyingCoins.push({ sx, sy, sz, tx, ty, tz, t: 0, dur, followHero, onArrive, mesh: m });
   }
 
   // ==================== UPDATE LOOP ====================
@@ -2226,7 +2538,7 @@
       ix /= Math.max(1, ilen); iz /= Math.max(1, ilen);
       const spd = h.speed * (h.buffTimer > 0 ? 1.25 : 1);
       h.vx = ix * spd; h.vz = iz * spd;
-      moveWithCollision(h, h.vx * dt, h.vz * dt, 0.48);
+      moveWithCollision(h, h.vx * dt, h.vz * dt, 0.48, true);
       h.rotY = Math.atan2(ix, iz);
       h.anim += dt * 14;
     } else { h.vx = 0; h.vz = 0; }
@@ -2267,7 +2579,7 @@
         if (d < bestD) { bestD = d; target = en; }
       });
       if (target) {
-        h.gfx.shotCd = h.buffTimer > 0 ? 0.58 : 0.82;
+        h.gfx.shotCd = h.buffTimer > 0 ? 0.29 : 0.41;
         h.gfx.shotFlash = 0.12;
         const dx = target.x - h.x, dz = target.z - h.z;
         h.rotY = Math.atan2(dx, dz);
@@ -2281,43 +2593,77 @@
       }
     }
 
+    state.coinChainTimer = Math.max(0, (state.coinChainTimer || 0) - dt);
+    const awardOneGold = (amount, tableOrGround) => {
+      h.gold += amount; state.totalGoldEarned += amount;
+      state.coinChain = (state.coinChainTimer > 0 ? (state.coinChain || 0) + 1 : 0);
+      state.coinChainTimer = 0.45;
+      SFX.coinStep(state.coinChain);
+    };
+
     state.mines.forEach(m => {
       if (!m.unlocked) return;
-      m.timer += dt * (m.miner ? 1.85 : 1);
-      const iv = Math.max(0.55, m.rate - (m.level - 1) * 0.32);
+      // Production: one gold coin at a time, slower interval, coin flies from mine mouth to table.
+      m.timer += dt * (m.miner ? 1.45 : 1);
+      const iv = Math.max(1.1, m.rate - (m.level - 1) * 0.38);
+      const cap = m.maxStore + (m.level - 1) * 50;
       if (m.timer >= iv) {
         m.timer = 0;
-        if (m.stored < m.maxStore + (m.level - 1) * 120) m.stored += 4 + (m.level - 1) * 3;
+        if (m.stored + (m.inFlight || 0) < cap) {
+          m.inFlight = (m.inFlight || 0) + 1;
+          spawnFlyingCoin3D(m.x, 1.35, m.z + 0.8, m.tableX + (Math.random() - 0.5) * 0.3, 1.0, m.tableZ + (Math.random() - 0.5) * 0.2, false, () => {
+            if (state.mines.indexOf(m) === -1) return;
+            m.inFlight = Math.max(0, (m.inFlight || 1) - 1);
+            m.stored += 1;
+            SFX.mineTick();
+          }, 0.42);
+        }
       }
-      // 1 stored gold = 1 coin on the table; stacks keep climbing without a visual cap.
       m.gfx.tableStack.sync(m.stored);
 
-      if (m.stored > 0 && Math.hypot(h.x - m.tableX, h.z - m.tableZ) < 2.5) {
-        const take = Math.min(m.stored, Math.max(2, Math.ceil(m.stored * 0.35)));
-        m.stored -= take; h.gold += take; state.totalGoldEarned += take;
-        SFX.coin(1);
-        spawnFlyingCoin3D(m.tableX, 1.0, m.tableZ, h.x, 1.3, h.z, true);
+      // Pickup from table: one coin peeled off at a time, flying to hero and counting on arrival.
+      m.collectCd = Math.max(0, (m.collectCd || 0) - dt);
+      if (m.stored > 0 && m.collectCd <= 0 && Math.hypot(h.x - m.tableX, h.z - m.tableZ) < 2.5) {
+        m.collectCd = 0.13;
+        m.stored -= 1;
+        const stackH = 1.0 + Math.floor(m.stored / 9) * 0.095;
+        spawnFlyingCoin3D(m.tableX, stackH, m.tableZ, h.x, 1.35, h.z, true, () => {
+          awardOneGold(1, 'table');
+        }, 0.24);
       }
     });
 
+    // Ground loot: tighter magnet radius so hero walks close, coins queue and enter one by one.
+    h.coinPickupCd = Math.max(0, (h.coinPickupCd || 0) - dt);
     for (let i = state.coins.length - 1; i >= 0; i--) {
       const c = state.coins[i];
-      c.pop = Math.max(0, c.pop - dt * 4);
-      c.mesh.rotation.y += dt * 3.2;
+      c.pop = Math.max(0, c.pop - dt * 2.5);
+      if (c.vx || c.vz) {
+        c.x += (c.vx || 0) * dt; c.z += (c.vz || 0) * dt;
+        const damp = Math.max(0, 1 - dt * 7);
+        c.vx *= damp; c.vz *= damp;
+        if (Math.abs(c.vx) < 0.05) c.vx = 0;
+        if (Math.abs(c.vz) < 0.05) c.vz = 0;
+      }
+      c.mesh.rotation.y += dt * 2.6;
       c.mesh.rotation.x = 0.5 + Math.sin(state.time * 2.5 + i) * 0.12;
       const d = Math.hypot(h.x - c.x, h.z - c.z);
-      if (d < 3.4) {
-        c.x += ((h.x - c.x) / Math.max(0.01, d)) * 16 * dt;
-        c.z += ((h.z - c.z) / Math.max(0.01, d)) * 16 * dt;
-        if (d < 0.9) {
-          h.gold += c.val; state.totalGoldEarned += c.val;
-          SFX.coin(0);
-          worldGroup.remove(c.mesh);
-          state.coins.splice(i, 1);
-          continue;
-        }
+      if (d < 2.3 && d > 0.01) {
+        const pull = 4.8 * dt;
+        c.x += ((h.x - c.x) / d) * Math.min(d, pull);
+        c.z += ((h.z - c.z) / d) * Math.min(d, pull);
       }
-      c.mesh.position.set(c.x, 0.28 + c.pop * 0.5, c.z);
+      if (d < 0.85 && h.coinPickupCd <= 0) {
+        h.coinPickupCd = 0.08; // strictly one coin per 0.08s -> sequential pickup chain
+        const cx = c.x, cz = c.z, val = c.val;
+        worldGroup.remove(c.mesh);
+        state.coins.splice(i, 1);
+        spawnFlyingCoin3D(cx, 0.45, cz, h.x, 1.35, h.z, true, () => {
+          awardOneGold(val, 'ground');
+        }, 0.18);
+        continue;
+      }
+      c.mesh.position.set(c.x, 0.28 + c.pop * 0.35, c.z);
     }
 
     state.workers.forEach(w => {
@@ -2353,7 +2699,12 @@
     for (let i = state.pads.length - 1; i >= 0; i--) {
       const p = state.pads[i];
       if (!p || !p.ring) continue;
-      if (Math.hypot(h.x - p.x, h.z - p.z) < 1.45) {
+      const distPad = Math.hypot(h.x - p.x, h.z - p.z);
+      if (p.lockUntilExit) {
+        if (distPad > 2.3) p.lockUntilExit = false;
+        else { p.charge = 0; p.ring.visible = false; continue; }
+      }
+      if (distPad < 1.45) {
         if (p.kind === 'tower_branch') onBranchPad = true;
         if (p.charge < 0.35) {
           p.charge += dt;
@@ -2435,34 +2786,60 @@
         if (state.wave >= state.maxWaves) endGame(true);
         else {
           state.waveState = 'prep'; state.waveTimer = 8;
-          state.towers.forEach(t => { if (t.built && t.type === 'bunker') t.hp = t.maxHp; });
           SFX.waveClear();
-          showBanner(`第 ${state.wave} 波已击退，整备领地`, 2.2);
+          showBanner(`第 ${state.wave} 波已击退，整备领地（靠近受损塔/围栏自动修理）`, 2.6);
         }
       }
     }
 
     state.towers.forEach(t => {
-      if (!t.built || t.type === 'bunker') return;
+      if (!t.built || t.hp <= 0) return;
+      if (t.type === 'bunker') return;
+      const b = towerBoosts(t);
+      const primary = t.type === 'cannon' || t.type === 'ice' ? t.type : 'arrow';
+      const baseCd = primary === 'cannon' ? 1.35 : primary === 'ice' ? 1.05 : 0.75;
+      const cdMax = baseCd * Math.max(0.42, 1 - (b.arrow || 0) * 0.1);
       t.cd -= dt * (h.buffTimer > 0 ? 1.4 : 1);
       if (t.cd <= 0) {
-        const range = t.type === 'cannon' ? 9.8 : 9.2;
-        let target = null, bestZ = -99;
+        const range = (primary === 'cannon' ? 9.6 : 9.3) + (t.level - 1) * 0.6;
+        // Pick up to `shots` distinct targets in range so multi-shot hits multiple enemies in a crowd.
+        const shots = 1 + (b.arrow >= 2 ? 1 : 0) + (b.arrow >= 4 ? 1 : 0);
+        const candidates = [];
         state.enemies.forEach(en => {
-          if (Math.hypot(en.x - t.x, en.z - t.z) <= range && en.z > bestZ) { bestZ = en.z; target = en; }
+          if (en.dead) return;
+          const d = Math.hypot(en.x - t.x, en.z - t.z);
+          if (d <= range) candidates.push({ en, d });
         });
-        if (target) {
-          t.cd = t.type === 'cannon' ? 1.45 : t.type === 'ice' ? 1.15 : 0.65;
-          const pm = new THREE.Mesh(
-            t.type === 'arrow' ? new THREE.BoxGeometry(0.12, 0.12, 0.55) : new THREE.SphereGeometry(0.24, 8, 6),
-            t.type === 'cannon' ? MAT.cannonBall : t.type === 'ice' ? MAT.iceShard : MAT.arrow
+        if (candidates.length) {
+          candidates.sort((a, b) => a.d - b.d);
+          t.cd = cdMax;
+          const dmg = primary === 'cannon' ? 22 + t.level * 5 + b.cannon * 9
+            : primary === 'ice' ? 13 + t.level * 3 + b.ice * 5
+            : 15 + t.level * 4 + b.arrow * 4;
+          const splash = Math.max(
+            primary === 'cannon' ? 2.1 + b.cannon * 0.5 + t.level * 0.12 : 0,
+            b.cannon * 0.9
           );
-          pm.position.set(t.x, 2.2, t.z);
-          worldGroup.add(pm);
-          state.projectiles.push({
-            kind: t.type, x: t.x, y: 2.2, z: t.z, tx: target.x, tz: target.z, target,
-            speed: t.type === 'cannon' ? 12 : 17, dmg: t.type === 'cannon' ? 38 : t.type === 'ice' ? 16 : 19, mesh: pm
-          });
+          const chillTime = primary === 'ice' || b.ice > 0 ? 2.0 + b.ice * 0.45 : 0;
+          const chillSlow = Math.max(0.34, 0.55 - (b.ice || 0) * 0.04);
+          for (let i = 0; i < shots; i++) {
+            const target = candidates[i % candidates.length].en;
+            let pm;
+            if (primary === 'cannon') pm = new THREE.Mesh(new THREE.SphereGeometry(0.22 + b.cannon * 0.025, 8, 6), MAT.cannonBall);
+            else if (primary === 'ice') pm = new THREE.Mesh(new THREE.OctahedronGeometry(0.26 + b.ice * 0.025), MAT.iceShard);
+            else pm = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.11, 0.55), MAT.arrow);
+            const startY = 2.4 + (t.level - 1) * 0.22;
+            pm.position.set(t.x, startY, t.z);
+            worldGroup.add(pm);
+            state.projectiles.push({
+              kind: primary, isTower: true,
+              x: t.x, y: startY, z: t.z, tx: target.x, tz: target.z, target,
+              speed: primary === 'cannon' ? 14 : 21,
+              dmg, splash, chillTime, chillSlow,
+              impactSfx: primary === 'cannon' ? 'cannon' : primary === 'ice' ? 'ice' : 'hit',
+              mesh: pm
+            });
+          }
         }
       }
     });
@@ -2473,7 +2850,32 @@
       const dx = pr.tx - pr.x, dy = 0.6 - pr.y, dz = pr.tz - pr.z;
       const dist = Math.hypot(dx, dy, dz);
       if (dist < 0.6) {
-        if (pr.kind === 'cannon') {
+        const splash = pr.splash || 0;
+        if (pr.isTower) {
+          if (pr.impactSfx === 'cannon') SFX.cannon(); else if (pr.impactSfx === 'ice') SFX.ice(); else SFX.hit();
+          if (splash > 0.2) {
+            state.enemies.forEach(en => {
+              if (Math.hypot(en.x - pr.tx, en.z - pr.tz) <= splash) {
+                damageEnemy(en, pr.dmg);
+                if (pr.chillTime) { en.chill = Math.max(en.chill, pr.chillTime); en.chillSlow = pr.chillSlow; }
+              }
+            });
+            spawnDust3D(pr.tx, pr.tz, pr.kind === 'cannon' ? 8 : 4);
+            const ringMat = pr.kind === 'ice' || (pr.chillTime && pr.kind !== 'cannon') ? MAT.iceShard : MAT.goldCoin;
+            const ring = new THREE.Mesh(GEO.ring, ringMat);
+            ring.position.set(pr.tx, 0.14, pr.tz);
+            ring.scale.setScalar(splash * 0.85);
+            worldGroup.add(ring);
+            state.particles.push({ x: pr.tx, y: 0.14, z: pr.tz, vx: 0, vy: 0, vz: 0, life: 0.28, maxLife: 0.28, mesh: ring, staticRing: true });
+          } else {
+            if (pr.target && !pr.target.dead) {
+              damageEnemy(pr.target, pr.dmg);
+              if (pr.chillTime) { pr.target.chill = Math.max(pr.target.chill, pr.chillTime); pr.target.chillSlow = pr.chillSlow; }
+            } else {
+              state.enemies.forEach(en => { if (Math.hypot(en.x - pr.tx, en.z - pr.tz) <= 0.9) damageEnemy(en, pr.dmg); });
+            }
+          }
+        } else if (pr.kind === 'cannon') {
           SFX.cannon();
           spawnDust3D(pr.tx, pr.tz, 6);
           state.enemies.forEach(en => { if (Math.hypot(en.x - pr.tx, en.z - pr.tz) <= 3.0) damageEnemy(en, pr.dmg); });
@@ -2549,13 +2951,14 @@
       if (en.flash > 0) en.flash -= dt;
       if (en.chill > 0) en.chill -= dt;
       if (en.cd > 0) en.cd -= dt;
-      const spd = en.speed * (en.chill > 0 ? 0.55 : 1);
+      const spd = en.speed * (en.chill > 0 ? (en.chillSlow ?? 0.55) : 1);
 
-      let target = null, bestD = 999, tType = 'keep';
+      let target = null, bestD = 999, tType = 'keep', bestFence = null, bestFenceD = 999;
+      // All built towers (arrow, cannon, ice, bunker) can be attacked by monsters.
       state.towers.forEach(t => {
-        if (t.built && t.type === 'bunker' && t.hp > 1) {
+        if (t.built && t.hp > 0) {
           const d = Math.hypot(t.x - en.x, t.z - en.z);
-          if (d < 5.5 && d < bestD) { bestD = d; target = t; tType = 'bunker'; }
+          if (d < 5.8 && d < bestD) { bestD = d; target = t; tType = 'tower'; }
         }
       });
       if (!target) {
@@ -2566,15 +2969,51 @@
       }
       if (!target) { target = state.keep; bestD = Math.hypot(target.x - en.x, target.z - en.z); tType = 'keep'; }
 
+      // Fences & gates: attack if the fence blocks the way to our goal, or a siege unit smashes a nearby fence.
+      const isSiege = en.kind === 'giant' || en.kind === 'warlord' || en.kind === 'boss';
+      const reachFence = en.range + 0.5;
+      const fenceList = state.activeFences || [];
+      for (let i = 0; i < fenceList.length; i++) {
+        const f = fenceList[i];
+        const near = distToSegXZ(en.x, en.z, f.x1, f.z1, f.x2, f.z2);
+        const limit = isSiege ? Math.max(2.4, reachFence) : reachFence;
+        if (near.d > limit || near.d >= bestFenceD) continue;
+        const crossE = (f.x2 - f.x1) * (en.z - f.z1) - (f.z2 - f.z1) * (en.x - f.x1);
+        const crossT = (f.x2 - f.x1) * (target.z - f.z1) - (f.z2 - f.z1) * (target.x - f.x1);
+        const blocksPath = crossE * crossT < 0;
+        if (blocksPath || isSiege || near.d < 0.95) {
+          bestFenceD = near.d; bestFence = f;
+        }
+      }
+      if (bestFence && tType === 'keep') {
+        // Only divert from marching to hit a nearby fence; towers/allies in reach still take priority unless blocked.
+        target = bestFence; tType = 'fence';
+        bestD = bestFenceD;
+      } else if (bestFence && tType !== 'fence' && tType !== 'keep' && bestFenceD <= reachFence * 0.8) {
+        // Also clash with fences right in our face while chasing targets
+        target = bestFence; tType = 'fence'; bestD = bestFenceD;
+      }
+
       const prevX = en.x, prevZ = en.z;
-      if (bestD <= en.range + (tType === 'keep' ? 1.4 : tType === 'bunker' ? 0.9 : 0.35)) {
-        en.mesh.rotation.y = Math.atan2(target.x - en.x, target.z - en.z);
-        if (en.cd <= 0) {
-          en.cd = en.atkRate;
-          window.KingdomModels?.action(en.mesh, '1H_Melee_Attack_Chop');
-          if (tType === 'ally') { target.hp -= en.dmg; target.flash = 0.12; }
-          else if (tType === 'bunker') target.hp = Math.max(1, target.hp - en.dmg);
-          else { state.keep.hp -= en.dmg; if (state.keep.hp <= 0) { state.keep.hp = 0; endGame(false); } }
+      const rangeBonus = tType === 'keep' ? 1.4 : tType === 'tower' ? 0.95 : tType === 'fence' ? 0.35 : 0.35;
+      if (bestD <= en.range + rangeBonus) {
+        if (tType === 'fence') {
+          const near = distToSegXZ(en.x, en.z, target.x1, target.z1, target.x2, target.z2);
+          en.mesh.rotation.y = Math.atan2(near.x - en.x, near.z - en.z);
+          if (en.cd <= 0) {
+            en.cd = en.atkRate;
+            window.KingdomModels?.action(en.mesh, '1H_Melee_Attack_Chop');
+            damageFence(target, en.dmg);
+          }
+        } else {
+          en.mesh.rotation.y = Math.atan2(target.x - en.x, target.z - en.z);
+          if (en.cd <= 0) {
+            en.cd = en.atkRate;
+            window.KingdomModels?.action(en.mesh, '1H_Melee_Attack_Chop');
+            if (tType === 'ally') { target.hp -= en.dmg; target.flash = 0.12; }
+            else if (tType === 'tower') damageTower(target, en.dmg);
+            else { state.keep.hp -= en.dmg; if (state.keep.hp <= 0) { state.keep.hp = 0; endGame(false); } }
+          }
         }
       } else {
         const r = unitRadius(en);
@@ -2638,9 +3077,14 @@
         fc.sz + (fc.tz - fc.sz) * u
       );
       fc.mesh.rotation.set(0.7, fc.t * 22, 0.25);
-      if (u >= 1) { worldGroup.remove(fc.mesh); state.flyingCoins.splice(i, 1); }
+      if (u >= 1) {
+        worldGroup.remove(fc.mesh);
+        state.flyingCoins.splice(i, 1);
+        if (typeof fc.onArrive === 'function') fc.onArrive();
+      }
     }
 
+    updateRepairs(dt, h);
     updateHUD();
   }
 
@@ -2671,6 +3115,112 @@
     }
   }
 
+  function towerBaseMaxHp(type, level = 1) {
+    const base = type === 'bunker' ? 380 : type === 'cannon' ? 260 : type === 'ice' ? 230 : 220;
+    return base + (level - 1) * 90;
+  }
+
+  function distToSegXZ(px, pz, x1, z1, x2, z2) {
+    const dx = x2 - x1, dz = z2 - z1;
+    const l2 = dx * dx + dz * dz || 1;
+    let t = ((px - x1) * dx + (pz - z1) * dz) / l2;
+    t = t < 0 ? 0 : t > 1 ? 1 : t;
+    const cx = x1 + dx * t, cz = z1 + dz * t;
+    return { d: Math.hypot(px - cx, pz - cz), x: cx, z: cz, t };
+  }
+
+  function damageTower(t, dmg) {
+    if (!t.built || t.hp <= 0) return;
+    t.hp = Math.max(0, t.hp - dmg);
+    spawnDust3D(t.x + (Math.random() - 0.5) * 0.6, t.z + (Math.random() - 0.5) * 0.6, 3);
+    SFX.hit();
+    if (t.hp <= 0) {
+      // Destroyed: must be bought again via its rebuild pad.
+      if (t.mesh) { worldGroup.remove(t.mesh); t.mesh = null; }
+      t.built = false; t.type = 'arrow'; t.level = 1;
+      spawnDust3D(t.x, t.z, 16);
+      SFX.cannon();
+      rebuildColliders();
+      rebuildPads();
+      if ((state.towerWarnCd || 0) <= 0) {
+        showBanner('一座防御塔被摧毁！站上去花 35 金币重建', 2.2);
+        state.towerWarnCd = 4.0;
+      }
+    }
+  }
+
+  function damageFence(f, dmg) {
+    if (!f || f.broken) return;
+    f.hp = Math.max(0, f.hp - dmg);
+    if (f.hp <= 0) {
+      // Fence broken open: walkable breach until rebuilt with gold.
+      f.broken = true;
+      syncCourtyardFences();
+      rebuildPads();
+      spawnDust3D(f.midX, f.midZ, 14);
+      SFX.cannon();
+      if ((state.fenceWarnCd || 0) <= 0) {
+        showBanner('围栏城门被撞破！踩墙侧重建垫花金币重建带门围栏', 2.4);
+        state.fenceWarnCd = 4.0;
+      }
+    }
+  }
+
+  const repairSparkMat = new THREE.MeshBasicMaterial({ color: 0x7dffb2, transparent: true, opacity: 0.9 });
+  function spawnRepairSpark(x, y, z) {
+    const m = new THREE.Mesh(GEO.sphere1, repairSparkMat);
+    m.scale.setScalar(0.16);
+    m.position.set(x, y, z);
+    worldGroup.add(m);
+    state.particles.push({ x, y, z, vx: (Math.random() - 0.5) * 0.8, vy: 1.8 + Math.random(), vz: (Math.random() - 0.5) * 0.8, life: 0.4, maxLife: 0.4, mesh: m });
+  }
+
+  // Damaged (not destroyed) towers & fences auto-repair with gold when the hero stands nearby.
+  function updateRepairs(dt, h) {
+    state.towerWarnCd = Math.max(0, (state.towerWarnCd || 0) - dt);
+    state.fenceWarnCd = Math.max(0, (state.fenceWarnCd || 0) - dt);
+    state.repairHintCd = Math.max(0, (state.repairHintCd || 0) - dt);
+
+    let repairing = false, starved = false;
+    state.towers.forEach(t => {
+      if (!t.built || t.hp >= t.maxHp) return;
+      if (Math.hypot(h.x - t.x, h.z - t.z) > 2.8) return;
+      t.repairCd = (t.repairCd || 0) - dt;
+      if (t.repairCd > 0) return;
+      if (h.gold >= 1) {
+        h.gold -= 1; t.repairCd = 0.09;
+        t.hp = Math.min(t.maxHp, t.hp + 30);
+        spawnRepairSpark(t.x + (Math.random() - 0.5) * 0.8, 1.2 + Math.random() * 1.2, t.z + (Math.random() - 0.5) * 0.8);
+        repairing = true;
+      } else {
+        starved = true; t.repairCd = 0.6;
+      }
+    });
+
+    (state.activeFences || []).forEach(f => {
+      if (f.broken || f.hp >= f.maxHp) return;
+      const near = distToSegXZ(h.x, h.z, f.x1, f.z1, f.x2, f.z2);
+      if (near.d > 2.6) return;
+      f.repairCd = (f.repairCd || 0) - dt;
+      if (f.repairCd > 0) return;
+      if (h.gold >= 1) {
+        h.gold -= 1; f.repairCd = 0.09;
+        f.hp = Math.min(f.maxHp, f.hp + 35);
+        spawnRepairSpark(near.x, 0.8 + Math.random() * 0.5, near.z);
+        repairing = true;
+        if (f.hp >= f.maxHp) syncCourtyardFences(); // restore fresh fence look at full health
+      } else {
+        starved = true; f.repairCd = 0.6;
+      }
+    });
+
+    if (repairing && Math.random() < dt * 8) SFX.pay(0.4);
+    if (starved && state.repairHintCd <= 0) {
+      showBanner('金币不足：拾取金币靠近受损塔或围栏即可修理', 1.8);
+      state.repairHintCd = 4.0;
+    }
+  }
+
   function completePad(p) {
     SFX.build();
     spawnDust3D(p.x, p.z, 10);
@@ -2690,13 +3240,13 @@
       p.target.miner = true;
       const wm = createWorkerMesh('miner');
       wm.position.set(p.target.x, 0, p.target.z + 0.8);
-      state.workers.push({ type: 'miner', mineId: p.target.id, x: p.target.x, z: p.target.z + 0.8, mesh: wm });
+      state.workers.push({ type: 'miner', canPassGate: true, mineId: p.target.id, x: p.target.x, z: p.target.z + 0.8, mesh: wm });
     } else if (p.kind === 'hire_collectors') {
       state.collectorsUnlocked = true;
       [-1.5, 1.5].forEach(off => {
         const cm = createWorkerMesh('collector');
         cm.position.set(off, 0, -10.5);
-        state.workers.push({ type: 'collector', x: off, z: -10.5, gold: 0, offset: off, mesh: cm });
+        state.workers.push({ type: 'collector', canPassGate: true, x: off, z: -10.5, gold: 0, offset: off, mesh: cm });
       });
       showBanner('拾金小队已出动', 2.2);
     } else if (p.kind === 'yard') {
@@ -2708,9 +3258,30 @@
       if (p.target.id === 'rightFront') createYBranchRoad(14, 10, 4, 10);
       syncCourtyardFences();
     } else if (p.kind === 'tower_build') {
-      p.target.built = true; p.target.type = 'arrow';
+      p.target.built = true; p.target.type = 'arrow'; p.target.level = 1;
+      p.target.boosts = { arrow: 1, cannon: 0, ice: 0 };
+      p.target.maxHp = towerBaseMaxHp('arrow', 1);
+      p.target.hp = p.target.maxHp;
       createTowerMesh(p.target);
       rebuildColliders();
+    } else if (p.kind === 'fence_rebuild') {
+      p.target.broken = false;
+      p.target.maxHp = fenceMaxHpForLevel(p.target.level || 1);
+      p.target.hp = p.target.maxHp;
+      syncCourtyardFences();
+      rebuildPads();
+    } else if (p.kind === 'fence_upgrade') {
+      p.target.level = Math.min(5, (p.target.level || 1) + 1);
+      p.target.maxHp = fenceMaxHpForLevel(p.target.level);
+      p.target.hp = p.target.maxHp;
+      syncCourtyardFences();
+      spawnDust3D(p.target.midX, p.target.midZ, 12);
+      SFX.build();
+      showBanner(`围栏与城门升至 Lv.${p.target.level}：耐久 ${p.target.maxHp}，城门更坚固！`, 2.2);
+      rebuildPads();
+      // One deliberate pad visit per level: step off before buying the next level.
+      const nextPad = state.pads.find(np => np.kind === 'fence_upgrade' && np.target === p.target);
+      if (nextPad) { nextPad.lockUntilExit = true; nextPad.paid = 0; nextPad.paidStr = ''; }
     }
     rebuildPads();
   }
@@ -2766,9 +3337,29 @@
     drawCapsuleHP(kp.x, kp.y, 58, 7, state.keep.hp / state.keep.maxHp, '#34d399');
 
     state.towers.forEach(t => {
-      if (t.built && t.type === 'bunker' && t.hp < t.maxHp) {
-        const sp = projectToScreen(t.x, 2.6, t.z);
-        drawCapsuleHP(sp.x, sp.y, 38, 5, t.hp / t.maxHp, '#5eead4');
+      if (!t.built) return;
+      const topY = 5.3 + (t.level - 1) * 0.62;
+      const sp = projectToScreen(t.x, topY, t.z);
+      hctx.save();
+      hctx.font = '900 11px Nunito, "PingFang SC", sans-serif';
+      hctx.textAlign = 'center'; hctx.textBaseline = 'middle';
+      const label = 'Lv.' + t.level + (t.level >= 5 ? ' ★' : '');
+      const w = hctx.measureText(label).width + 12;
+      hctx.fillStyle = 'rgba(12, 26, 38, 0.85)';
+      hctx.beginPath(); hctx.roundRect(sp.x - w / 2, sp.y - 9, w, 18, 6); hctx.fill();
+      hctx.strokeStyle = t.level >= 5 ? '#edcb78' : 'rgba(237,203,120,0.5)'; hctx.lineWidth = 1;
+      hctx.stroke();
+      hctx.fillStyle = t.level >= 5 ? '#ffe08a' : '#fff4d8';
+      hctx.fillText(label, sp.x, sp.y + 0.5);
+      hctx.restore();
+      if (t.hp < t.maxHp) {
+        drawCapsuleHP(sp.x, sp.y - 16, 40, 5, t.hp / t.maxHp, t.hp < t.maxHp * 0.35 ? '#f87171' : '#fbbf24');
+      }
+    });
+    (state.activeFences || []).forEach(f => {
+      if (!f.broken && f.hp < f.maxHp) {
+        const sp = projectToScreen(f.midX, 2.3, f.midZ);
+        drawCapsuleHP(sp.x, sp.y, 42, 5, f.hp / f.maxHp, f.hp < f.maxHp * 0.35 ? '#f87171' : '#fbbf24');
       }
     });
 
