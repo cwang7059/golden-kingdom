@@ -1039,6 +1039,7 @@
       ],
       workers: [], collectorsUnlocked: false,
       pads: [], allies: [], enemies: [], projectiles: [], coins: [], flyingCoins: [], corpses: [], particles: [],
+      walls: [], blockers: [],
       wave: 0, maxWaves: 8, waveState: 'prep', waveTimer: 7, spawnQueue: [], spawnTimer: 0,
       activeTowerChoice: null
     };
@@ -1082,6 +1083,148 @@
     }
     worldGroup = prevWG;
     worldGroup.add(state.fenceGroup);
+    rebuildColliders();
+  }
+
+  // Lightweight gameplay collision: fence segments + circular buildings. No unit-vs-unit physics.
+  const FENCE_GAP = 1.65;
+  const FENCE_HALF = 0.14;
+  const MAP_BOUNDS = { minX: -21, maxX: 21, minZ: -16.5, maxZ: 27 };
+
+  function pushFenceWall(x1, z1, x2, z2, gapCenter = false) {
+    const dx = x2 - x1, dz = z2 - z1, len = Math.hypot(dx, dz);
+    if (len < 0.01) return;
+    if (!gapCenter) {
+      state.walls.push({ x1, z1, x2, z2 });
+      return;
+    }
+    const ux = dx / len, uz = dz / len;
+    const mx = (x1 + x2) / 2, mz = (z1 + z2) / 2;
+    state.walls.push({ x1, z1, x2: mx - ux * FENCE_GAP, z2: mz - uz * FENCE_GAP });
+    state.walls.push({ x1: mx + ux * FENCE_GAP, z1: mz + uz * FENCE_GAP, x2, z2 });
+  }
+
+  function rebuildColliders() {
+    if (!state) return;
+    state.walls = [];
+    state.blockers = [];
+
+    const yC = state.yards.center, yL = state.yards.left, yR = state.yards.right, yF = state.yards.front;
+    pushFenceWall(yC.x, yC.z, yC.x + yC.w, yC.z, true);
+    if (!yL.unlocked) pushFenceWall(yC.x, yC.z, yC.x, yC.z + yC.h, false);
+    if (!yR.unlocked) pushFenceWall(yC.x + yC.w, yC.z, yC.x + yC.w, yC.z + yC.h, false);
+    pushFenceWall(yC.x, yC.z + yC.h, yC.x + yC.w, yC.z + yC.h, true);
+    if (yL.unlocked) {
+      pushFenceWall(yL.x, yL.z, yL.x + yL.w, yL.z, true);
+      pushFenceWall(yL.x, yL.z, yL.x, yL.z + yL.h, false);
+      pushFenceWall(yL.x, yL.z + yL.h, yL.x + yL.w, yL.z + yL.h, false);
+      pushFenceWall(yL.x + yL.w, yL.z, yL.x + yL.w, yL.z + yL.h, true);
+    }
+    if (yR.unlocked) {
+      pushFenceWall(yR.x, yR.z, yR.x + yR.w, yR.z, true);
+      pushFenceWall(yR.x + yR.w, yR.z, yR.x + yR.w, yR.z + yR.h, false);
+      pushFenceWall(yR.x, yR.z + yR.h, yR.x + yR.w, yR.z + yR.h, false);
+      pushFenceWall(yR.x, yR.z, yR.x, yR.z + yR.h, true);
+    }
+    if (yF.unlocked) {
+      pushFenceWall(yF.x, yF.z, yF.x, yF.z + yF.h, false);
+      pushFenceWall(yF.x + yF.w, yF.z, yF.x + yF.w, yF.z + yF.h, false);
+      pushFenceWall(yF.x, yF.z + yF.h, yF.x + yF.w, yF.z + yF.h, true);
+    }
+
+    state.blockers.push({ x: state.keep.x, z: state.keep.z, r: 1.75 });
+    state.mines.forEach(m => {
+      if (!m.unlocked) return;
+      state.blockers.push({ x: m.x, z: m.z, r: 1.45 });
+      state.blockers.push({ x: m.tableX, z: m.tableZ, r: 0.75 });
+    });
+    state.barracks.forEach(b => {
+      if (b.unlocked) state.blockers.push({ x: b.x, z: b.z, r: 1.15 });
+    });
+    state.towers.forEach(t => {
+      if (t.built) state.blockers.push({ x: t.x, z: t.z, r: 1.05 });
+    });
+  }
+
+  function hitsSolid(x, z, radius) {
+    if (x - radius < MAP_BOUNDS.minX || x + radius > MAP_BOUNDS.maxX) return true;
+    if (z - radius < MAP_BOUNDS.minZ || z + radius > MAP_BOUNDS.maxZ) return true;
+    for (let i = 0; i < state.blockers.length; i++) {
+      const b = state.blockers[i];
+      if (Math.hypot(x - b.x, z - b.z) < radius + b.r) return true;
+    }
+    const need = radius + FENCE_HALF;
+    for (let i = 0; i < state.walls.length; i++) {
+      const w = state.walls[i];
+      const dx = w.x2 - w.x1, dz = w.z2 - w.z1;
+      const len2 = dx * dx + dz * dz;
+      if (len2 < 1e-8) continue;
+      let t = ((x - w.x1) * dx + (z - w.z1) * dz) / len2;
+      t = Math.max(0, Math.min(1, t));
+      const cx = w.x1 + dx * t, cz = w.z1 + dz * t;
+      if (Math.hypot(x - cx, z - cz) < need) return true;
+    }
+    return false;
+  }
+
+  function separateFromSolids(ent, radius) {
+    for (let i = 0; i < state.blockers.length; i++) {
+      const b = state.blockers[i];
+      const dx = ent.x - b.x, dz = ent.z - b.z;
+      const minD = radius + b.r;
+      const d = Math.hypot(dx, dz);
+      if (d < minD) {
+        if (d < 1e-5) { ent.x += minD; continue; }
+        const push = (minD - d) / d;
+        ent.x += dx * push;
+        ent.z += dz * push;
+      }
+    }
+    const need = radius + FENCE_HALF;
+    for (let i = 0; i < state.walls.length; i++) {
+      const w = state.walls[i];
+      const sx = w.x2 - w.x1, sz = w.z2 - w.z1;
+      const len2 = sx * sx + sz * sz;
+      if (len2 < 1e-8) continue;
+      let t = ((ent.x - w.x1) * sx + (ent.z - w.z1) * sz) / len2;
+      t = Math.max(0, Math.min(1, t));
+      const cx = w.x1 + sx * t, cz = w.z1 + sz * t;
+      const dx = ent.x - cx, dz = ent.z - cz;
+      const d = Math.hypot(dx, dz);
+      if (d < need) {
+        if (d < 1e-5) {
+          const inv = 1 / Math.sqrt(len2);
+          ent.x += -sz * inv * need;
+          ent.z += sx * inv * need;
+        } else {
+          const push = (need - d) / d;
+          ent.x += dx * push;
+          ent.z += dz * push;
+        }
+      }
+    }
+    ent.x = Math.max(MAP_BOUNDS.minX + radius, Math.min(MAP_BOUNDS.maxX - radius, ent.x));
+    ent.z = Math.max(MAP_BOUNDS.minZ + radius, Math.min(MAP_BOUNDS.maxZ - radius, ent.z));
+  }
+
+  function moveWithCollision(ent, dx, dz, radius) {
+    separateFromSolids(ent, radius);
+    if (dx === 0 && dz === 0) return false;
+    const nx = ent.x + dx, nz = ent.z + dz;
+    if (!hitsSolid(nx, nz, radius)) {
+      ent.x = nx; ent.z = nz;
+      return true;
+    }
+    let moved = false;
+    if (dx !== 0 && !hitsSolid(ent.x + dx, ent.z, radius)) {
+      ent.x += dx;
+      moved = true;
+    }
+    if (dz !== 0 && !hitsSolid(ent.x, ent.z + dz, radius)) {
+      ent.z += dz;
+      moved = true;
+    }
+    return moved;
   }
 
   function rebuildPads() {
@@ -1394,8 +1537,7 @@
       ix /= Math.max(1, ilen); iz /= Math.max(1, ilen);
       const spd = h.speed * (h.buffTimer > 0 ? 1.25 : 1);
       h.vx = ix * spd; h.vz = iz * spd;
-      h.x = Math.max(-21, Math.min(21, h.x + h.vx * dt));
-      h.z = Math.max(-16.5, Math.min(27, h.z + h.vz * dt));
+      moveWithCollision(h, h.vx * dt, h.vz * dt, 0.48);
       h.rotY = Math.atan2(ix, iz);
       h.anim += dt * 14;
     } else { h.vx = 0; h.vz = 0; }
@@ -1751,11 +1893,19 @@
     }
   }
 
-  function moveTowardsXZ(ent, tx, tz, spd, dt, mesh) {
+  function unitRadius(ent) {
+    if (ent.kind === 'boss') return 0.72;
+    if (ent.kind === 'giant') return 0.55;
+    if (ent.kind === 'wolf') return 0.48;
+    return 0.42;
+  }
+
+  function moveTowardsXZ(ent, tx, tz, spd, dt, mesh, radius) {
+    const r = radius ?? unitRadius(ent);
     const dx = tx - ent.x, dz = tz - ent.z, d = Math.hypot(dx, dz);
     if (d > 0.05) {
-      ent.x += (dx / d) * spd * dt;
-      ent.z += (dz / d) * spd * dt;
+      const step = Math.min(spd * dt, d);
+      moveWithCollision(ent, (dx / d) * step, (dz / d) * step, r);
       if (mesh) mesh.rotation.y = Math.atan2(dx, dz);
     }
   }
@@ -1766,11 +1916,13 @@
     if (p.kind === 'barracks') {
       p.target.unlocked = true; p.target.timer = p.target.interval - 0.3;
       p.target.mesh = createBarracksMesh(p.target);
+      rebuildColliders();
     } else if (p.kind === 'barracks_up') {
       p.target.level++; p.target.interval = Math.max(1.8, p.target.interval - 0.45);
     } else if (p.kind === 'mine_unlock') {
       p.target.unlocked = true; p.target.stored = 10;
       p.target.gfx.rockGrp.visible = true; p.target.gfx.tableGrp.visible = true;
+      rebuildColliders();
     } else if (p.kind === 'mine_up') {
       p.target.level++;
     } else if (p.kind === 'hire_miner') {
@@ -1794,6 +1946,7 @@
     } else if (p.kind === 'tower_build') {
       p.target.built = true; p.target.type = 'arrow';
       createTowerMesh(p.target);
+      rebuildColliders();
     }
     rebuildPads();
   }
