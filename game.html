@@ -23,6 +23,9 @@
           <button class="icon-button" id="btn-sound" type="button" aria-label="关闭音效" title="音效">
             <span data-icon="volume"></span>
           </button>
+          <button class="icon-button" id="btn-pause" type="button" aria-label="暂停，快捷键 Esc" title="暂停（Esc）">
+            <span data-icon="pause"></span>
+          </button>
           <button class="icon-button" id="btn-reset" type="button" aria-label="重新开始" title="重新开始">
             <span data-icon="restart"></span>
           </button>
@@ -51,6 +54,13 @@
     </header>
 
     <div id="banner" role="status" aria-live="polite">踩地面虚线框造骑兵营！</div>
+    <div id="pause-overlay" hidden>
+      <div class="pause-card">
+        <h2>已暂停</h2>
+        <p>按 Esc 或点击继续</p>
+        <button class="modal-btn" id="btn-resume" type="button">继续游戏</button>
+      </div>
+    </div>
 
     <div class="skills-wrap" aria-label="英雄技能">
       <button class="skill-btn" id="sk-cleave" type="button" aria-label="扇形齐射，快捷键空格">
@@ -67,7 +77,7 @@
       </button>
     </div>
 
-    <div class="hint-chip"><span class="desktop-hint">移动瞄准 · 滚轮调视野 · Space 齐射 · E 鼓舞</span><span class="mobile-hint">按住地面移动瞄准 · 自动射击</span></div>
+    <div class="hint-chip"><span class="desktop-hint">点击建造垫升级 · 滚轮调视野 · Esc 暂停</span><span class="mobile-hint">点建造垫升级 · 按住地面移动</span></div>
 
     <div id="modal" role="dialog" aria-modal="true" aria-labelledby="modal-title">
       <div class="modal-card">

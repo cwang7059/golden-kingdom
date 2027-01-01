@@ -188,9 +188,35 @@
     btnSound.setAttribute('aria-pressed', String(soundOn));
     if (soundOn) SFX.coin(1);
   };
-  document.getElementById('btn-reset').onclick = () => initGame();
-  document.getElementById('modal-restart').onclick = () => initGame();
+  const btnPause = document.getElementById('btn-pause');
+  const pauseOverlay = document.getElementById('pause-overlay');
+  const btnResume = document.getElementById('btn-resume');
+
+  function setPaused(paused) {
+    if (!state || state.over) return;
+    state.paused = !!paused;
+    pauseOverlay.classList.toggle('show', state.paused);
+    pauseOverlay.hidden = !state.paused;
+    btnPause.innerHTML = iconSvg(state.paused ? 'play' : 'pause');
+    btnPause.setAttribute('aria-label', state.paused ? '继续，快捷键 Esc' : '暂停，快捷键 Esc');
+    btnPause.title = state.paused ? '继续（Esc）' : '暂停（Esc）';
+    btnPause.setAttribute('aria-pressed', String(state.paused));
+    if (state.paused) {
+      resetJoystick();
+      Object.keys(keys).forEach(code => { keys[code] = false; });
+      btnResume.focus();
+    }
+  }
+  function togglePause() {
+    if (!state || state.over) return;
+    setPaused(!state.paused);
+  }
+
+  document.getElementById('btn-reset').onclick = () => { setPaused(false); initGame(); };
+  document.getElementById('modal-restart').onclick = () => { setPaused(false); initGame(); };
   document.getElementById('modal-continue').onclick = () => continueEndless();
+  btnPause.onclick = () => togglePause();
+  btnResume.onclick = () => setPaused(false);
 
   // ==================== MATERIALS & RENDERER ====================
   const {
@@ -223,7 +249,7 @@
 
   const scene = new THREE.Scene();
   scene.background = new THREE.Color(0x9fc8d4);
-  scene.fog = new THREE.Fog(0xb9cfcd, 48, 96);
+  scene.fog = new THREE.Fog(0xb9cfcd, 70, 160);
 
   const camera = new THREE.PerspectiveCamera(36, 9 / 16, 0.4, 200);
 
@@ -346,6 +372,9 @@
     cyanGlow: new THREE.MeshBasicMaterial({ color: 0x69dec9, transparent: true, opacity: 0.72, side: THREE.DoubleSide }),
     goldCoin: solid(0xffffff, { map: texCoin, emissive: 0x7c4f0a, emissiveIntensity: 0.28 }),
     goldCoinRim: solid(0xd49424, { emissive: 0x5c3606, emissiveIntensity: 0.22 }),
+    goldOre: solid(0xf0c14d, { emissive: 0x8a5a10, emissiveIntensity: 0.55 }),
+    goldRock: solid(0xb8923f, { emissive: 0x4a3208, emissiveIntensity: 0.22 }),
+    goldVein: solid(0xffd76a, { emissive: 0xa56a12, emissiveIntensity: 0.42 }),
     blueKnight: solid(0x315f9f),
     blueHorse: solid(0x8ca5b1),
     redEnemy: solid(0xa94339),
@@ -600,8 +629,8 @@
     animFlags = [];
     portalPulses = [];
 
-    // Lush ground
-    const gMesh = new THREE.Mesh(new THREE.PlaneGeometry(170, 180), MAT.grass);
+    // Lush ground — sized past MAP_BOUNDS so the camera never flashes void at the rim.
+    const gMesh = new THREE.Mesh(new THREE.PlaneGeometry(240, 260), MAT.grass);
     gMesh.rotation.x = -Math.PI / 2;
     gMesh.receiveShadow = true;
     worldGroup.add(gMesh);
@@ -1060,14 +1089,21 @@
 
   function createMineMesh(m) {
     const g = new THREE.Group();
-    const rock = new THREE.Mesh(new THREE.DodecahedronGeometry(1.55, 0), MAT.cliff);
+    const rock = new THREE.Mesh(new THREE.DodecahedronGeometry(1.55, 0), MAT.goldRock);
     rock.position.y = 0.9; rock.scale.set(1.35, 0.95, 1.15);
     g.add(rock);
+    // Embedded gold veins so the mine reads as a gold deposit even before GLB loads.
+    for (let i = 0; i < 4; i++) {
+      const vein = new THREE.Mesh(new THREE.DodecahedronGeometry(0.38 + (i % 2) * 0.12, 0), MAT.goldVein);
+      vein.position.set((i - 1.5) * 0.55, 0.85 + (i % 2) * 0.35, 0.55 - (i % 3) * 0.2);
+      vein.rotation.set(i * 0.4, i * 0.7, 0.2);
+      g.add(vein);
+    }
     addArch(g, 1.28, 1.38, 0.16, MAT.woodDark, 0, 0.08, 1.08);
     addArch(g, 0.94, 1.12, 0.06, MAT.enemyDark, 0, 0.1, 1.27);
     addMesh(g, new THREE.BoxGeometry(2.0, 0.16, 0.18), MAT.heroGold, 0, 1.46, 1.18);
     for (let i = 0; i < 5; i++) {
-      const ore = new THREE.Mesh(new THREE.OctahedronGeometry(0.26), MAT.goldCoin);
+      const ore = new THREE.Mesh(new THREE.OctahedronGeometry(0.26), MAT.goldOre);
       ore.position.set((i - 2) * 0.42, 1.15 + (i % 2) * 0.28, 0.9);
       g.add(ore);
     }
@@ -1077,7 +1113,7 @@
     // Soft glow under ores
     const oreGlow = new THREE.Mesh(
       new THREE.CircleGeometry(0.9, 16),
-      new THREE.MeshBasicMaterial({ color: 0xffd24a, transparent: true, opacity: 0.2, depthWrite: false })
+      new THREE.MeshBasicMaterial({ color: 0xffd24a, transparent: true, opacity: 0.32, depthWrite: false })
     );
     oreGlow.rotation.x = -Math.PI / 2;
     oreGlow.position.set(0, 0.06, 1.0);
@@ -1087,8 +1123,30 @@
     worldGroup.add(g);
     window.KingdomModels?.attachStatic(g, 'mine', {
       height: 2.35,
+      tint: '#ffd36a',
+      emissiveBoost: 0.55,
       onLoad: mesh => {
         makeShadow(mesh, true, true);
+        // KayKit mine ships blue — force a gold-ore look after material conversion.
+        mesh.traverse(c => {
+          if (!c.isMesh || !c.material) return;
+          const mats = Array.isArray(c.material) ? c.material : [c.material];
+          mats.forEach(mat => {
+            if (mat.color) mat.color.set('#e8b84a');
+            if ('emissive' in mat) {
+              mat.emissive.set('#8a5a12');
+              mat.emissiveIntensity = 0.42;
+            }
+            if ('map' in mat) mat.map = null;
+          });
+        });
+        // Extra ore crystals on the loaded building so it reads as a gold mine.
+        for (let i = 0; i < 6; i++) {
+          const nugget = new THREE.Mesh(new THREE.OctahedronGeometry(0.18 + (i % 3) * 0.05), MAT.goldOre);
+          nugget.position.set((i % 3 - 1) * 0.55, 0.55 + (i % 2) * 0.45, 0.7 + Math.floor(i / 3) * 0.35);
+          nugget.rotation.set(i * 0.5, i * 0.8, 0.2);
+          mesh.add(nugget);
+        }
         mesh.add(oreGlow);
       }
     });
@@ -1487,10 +1545,11 @@
       time: 0, over: false, kills: 0, totalGoldEarned: 50, bannerTimer: 0,
       hero: {
         x: 0, z: -5.0, vx: 0, vz: 0, rotY: Math.PI,
-        speed: 9.8, gold: 50,
+        speed: 9.8, gold: 50, hp: 220, maxHp: 220, hurtFlash: 0,
         cleaveCd: 0, cleaveMaxCd: 6, cleaveFlash: 0,
         hornCd: 0, hornMaxCd: 14, buffTimer: 0,
-        anim: 0, lagX: 0, lagZ: 0,
+        anim: 0, lagX: 0, lagZ: 0, recoil: 0,
+        canPassGate: true, canPassWalls: true,
         gfx: createArcherMesh()
       },
       camera: { x: 0, z: -5.0, shake: 0, shakeDur: 0.2 },
@@ -1518,9 +1577,10 @@
       workers: [], collectorsUnlocked: false,
       pads: [], allies: [], enemies: [], dyingEnemies: [], projectiles: [], coins: [], flyingCoins: [], corpses: [], particles: [], floatingTexts: [],
       walls: [], blockers: [], fences: new Map(), repairHintCd: 0, fenceWarnCd: 0, towerWarnCd: 0,
-      wave: 0, maxWaves: 10, endless: false, waveState: 'prep', waveTimer: 7, wavePrepTotal: 7, spawnQueue: [], spawnTimer: 0,
+      wave: 0, maxWaves: 10, endless: false, paused: false, waveState: 'prep', waveTimer: 7, wavePrepTotal: 7, spawnQueue: [], spawnTimer: 0,
       activeTowerChoice: null
     };
+    setPaused(false);
 
     createKeepMesh(state.keep.x, state.keep.z);
     state.mines.forEach(m => { m.gfx = createMineMesh(m); m.gfx.rockGrp.visible = m.unlocked; m.gfx.tableGrp.visible = m.unlocked; });
@@ -1594,13 +1654,13 @@
   }
 
   function fenceSpotNearWall(f, wantInward = true) {
-    // Put fence upgrade/rebuild pads near the side of the fence, off the central gate road.
+    // Keep fence pads well off the gate road so walking through a door won't auto-buy upgrades.
     const dx = f.x2 - f.x1, dz = f.z2 - f.z1, len = Math.hypot(dx, dz) || 1;
     const ux = dx / len, uz = dz / len;
-    const mx = f.midX - ux * (len * 0.32), mz = f.midZ - uz * (len * 0.32);
+    const mx = f.midX - ux * (len * 0.42), mz = f.midZ - uz * (len * 0.42);
     const toKX = state.keep.x - mx, toKZ = state.keep.z - mz, kl = Math.hypot(toKX, toKZ) || 1;
     const sign = wantInward ? 1 : -1;
-    for (const inward of [1.9, -1.9, 2.8, -2.8]) {
+    for (const inward of [2.6, -2.6, 3.4, -3.4, 1.8, -1.8]) {
       const px = mx + (toKX / kl) * inward * sign, pz = mz + (toKZ / kl) * inward * sign;
       if (!hitsSolid(px, pz, 0.62)) return { x: px, z: pz };
     }
@@ -1654,7 +1714,8 @@
   // Lightweight gameplay collision: fence segments + circular buildings. No unit-vs-unit physics.
   const FENCE_GAP = 1.65;
   const FENCE_HALF = 0.14;
-  const MAP_BOUNDS = { minX: -36, maxX: 36, minZ: -24, maxZ: 48 };
+  // Playable area matches the full field (was a tight courtyard box that cut off open grass).
+  const MAP_BOUNDS = { minX: -92, maxX: 92, minZ: -88, maxZ: 98 };
 
   function pushFenceWall(x1, z1, x2, z2, gapCenter = false, fenceId = null) {
     const dx = x2 - x1, dz = z2 - z1, len = Math.hypot(dx, dz);
@@ -1937,7 +1998,7 @@
     }
   }
 
-  function hitsSolid(x, z, radius, ignoreGates = false) {
+  function hitsSolid(x, z, radius, ignoreGates = false, ignoreWalls = false) {
     if (x - radius < MAP_BOUNDS.minX || x + radius > MAP_BOUNDS.maxX) return true;
     if (z - radius < MAP_BOUNDS.minZ || z + radius > MAP_BOUNDS.maxZ) return true;
     for (let i = 0; i < state.blockers.length; i++) {
@@ -1945,6 +2006,7 @@
       const dx = x - b.x, dz = z - b.z, r = radius + b.r;
       if (dx * dx + dz * dz < r * r) return true;
     }
+    if (ignoreWalls) return false;
     const need = radius + FENCE_HALF, need2 = need * need;
     for (let i = 0; i < state.walls.length; i++) {
       const w = state.walls[i];
@@ -1960,7 +2022,7 @@
     return false;
   }
 
-  function separateFromSolids(ent, radius, ignoreGates = false) {
+  function separateFromSolids(ent, radius, ignoreGates = false, ignoreWalls = false) {
     for (let i = 0; i < state.blockers.length; i++) {
       const b = state.blockers[i];
       const dx = ent.x - b.x, dz = ent.z - b.z;
@@ -1973,27 +2035,29 @@
         ent.z += dz * push;
       }
     }
-    const need = radius + FENCE_HALF;
-    for (let i = 0; i < state.walls.length; i++) {
-      const w = state.walls[i];
-      if (ignoreGates && w.gate) continue;
-      const sx = w.x2 - w.x1, sz = w.z2 - w.z1;
-      const len2 = sx * sx + sz * sz;
-      if (len2 < 1e-8) continue;
-      let t = ((ent.x - w.x1) * sx + (ent.z - w.z1) * sz) / len2;
-      t = Math.max(0, Math.min(1, t));
-      const cx = w.x1 + sx * t, cz = w.z1 + sz * t;
-      const dx = ent.x - cx, dz = ent.z - cz;
-      const d = Math.hypot(dx, dz);
-      if (d < need) {
-        if (d < 1e-5) {
-          const inv = 1 / Math.sqrt(len2);
-          ent.x += -sz * inv * need;
-          ent.z += sx * inv * need;
-        } else {
-          const push = (need - d) / d;
-          ent.x += dx * push;
-          ent.z += dz * push;
+    if (!ignoreWalls) {
+      const need = radius + FENCE_HALF;
+      for (let i = 0; i < state.walls.length; i++) {
+        const w = state.walls[i];
+        if (ignoreGates && w.gate) continue;
+        const sx = w.x2 - w.x1, sz = w.z2 - w.z1;
+        const len2 = sx * sx + sz * sz;
+        if (len2 < 1e-8) continue;
+        let t = ((ent.x - w.x1) * sx + (ent.z - w.z1) * sz) / len2;
+        t = Math.max(0, Math.min(1, t));
+        const cx = w.x1 + sx * t, cz = w.z1 + sz * t;
+        const dx = ent.x - cx, dz = ent.z - cz;
+        const d = Math.hypot(dx, dz);
+        if (d < need) {
+          if (d < 1e-5) {
+            const inv = 1 / Math.sqrt(len2);
+            ent.x += -sz * inv * need;
+            ent.z += sx * inv * need;
+          } else {
+            const push = (need - d) / d;
+            ent.x += dx * push;
+            ent.z += dz * push;
+          }
         }
       }
     }
@@ -2003,19 +2067,20 @@
 
   function moveWithCollision(ent, dx, dz, radius, ignoreGates = false) {
     const passGate = ignoreGates || !!ent.canPassGate;
-    separateFromSolids(ent, radius, passGate);
+    const passWalls = !!ent.canPassWalls;
+    separateFromSolids(ent, radius, passGate, passWalls);
     if (dx === 0 && dz === 0) return false;
     const nx = ent.x + dx, nz = ent.z + dz;
-    if (!hitsSolid(nx, nz, radius, passGate)) {
+    if (!hitsSolid(nx, nz, radius, passGate, passWalls)) {
       ent.x = nx; ent.z = nz;
       return true;
     }
     let moved = false;
-    if (dx !== 0 && !hitsSolid(ent.x + dx, ent.z, radius, passGate)) {
+    if (dx !== 0 && !hitsSolid(ent.x + dx, ent.z, radius, passGate, passWalls)) {
       ent.x += dx;
       moved = true;
     }
-    if (dz !== 0 && !hitsSolid(ent.x, ent.z + dz, radius, passGate)) {
+    if (dz !== 0 && !hitsSolid(ent.x, ent.z + dz, radius, passGate, passWalls)) {
       ent.z += dz;
       moved = true;
     }
@@ -2026,7 +2091,7 @@
       for (const [ox, oz] of options) {
         const l = Math.hypot(ox, oz) || 1;
         const tx = (ox / l) * Math.hypot(dx, dz), tz = (oz / l) * Math.hypot(dx, dz);
-        if (!hitsSolid(ent.x + tx, ent.z + tz, radius, passGate)) {
+        if (!hitsSolid(ent.x + tx, ent.z + tz, radius, passGate, passWalls)) {
           ent.x += tx; ent.z += tz;
           return true;
         }
@@ -2144,14 +2209,74 @@
   const joy = { active: false, id: null, startX: 0, startY: 0, curX: 0, curY: 0, dx: 0, dy: 0 };
 
   window.addEventListener('keydown', e => {
+    if (e.code === 'Escape' || e.code === 'KeyP') {
+      e.preventDefault();
+      togglePause();
+      return;
+    }
+    if (!state || state.over || state.paused) return;
     keys[e.code] = true;
     if (e.code === 'Space') { e.preventDefault(); triggerCleave(); }
     if (e.code === 'KeyE') triggerHorn();
+    if (e.code === 'KeyN') skipWavePrep();
   });
   window.addEventListener('keyup', e => { keys[e.code] = false; });
 
+  const padRaycaster = new THREE.Raycaster();
+  const padPointer = new THREE.Vector2();
+  const padGround = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
+  const padHit = new THREE.Vector3();
+
+  function screenToGround(clientX, clientY) {
+    const r = shell.getBoundingClientRect();
+    padPointer.x = ((clientX - r.left) / Math.max(1, r.width)) * 2 - 1;
+    padPointer.y = -((clientY - r.top) / Math.max(1, r.height)) * 2 + 1;
+    padRaycaster.setFromCamera(padPointer, camera);
+    if (padRaycaster.ray.intersectPlane(padGround, padHit)) return { x: padHit.x, z: padHit.z };
+    return null;
+  }
+
+  function tryClickPad(clientX, clientY) {
+    if (!state || state.over || state.paused) return false;
+    const g = screenToGround(clientX, clientY);
+    if (!g) return false;
+    let best = null, bd = 1.45;
+    for (let i = 0; i < state.pads.length; i++) {
+      const p = state.pads[i];
+      if (!p) continue;
+      const d = Math.hypot(p.x - g.x, p.z - g.z);
+      if (d < bd) { bd = d; best = p; }
+    }
+    if (!best) return false;
+
+    if (best.kind === 'tower_branch') {
+      openTowerChoice(best.target);
+      return true;
+    }
+
+    const need = Math.max(0, best.cost - (best.paid || 0));
+    if (need <= 0) {
+      completePad(best);
+      return true;
+    }
+    if (state.hero.gold < need) {
+      SFX.error();
+      showBanner(`金币不足！需要 ${need} 金币`, 1.3);
+      return true;
+    }
+
+    state.hero.gold -= need;
+    best.paid = best.cost;
+    SFX.pay(1);
+    spawnFlyingCoin3D(state.hero.x, 1.4, state.hero.z, best.x, 0.2, best.z, false);
+    completePad(best);
+    return true;
+  }
+
   webglWrap.addEventListener('pointerdown', e => {
-    if (state.over) return;
+    if (state.over || state.paused) return;
+    // Click/tap a build pad to buy instantly when gold is enough.
+    if (tryClickPad(e.clientX, e.clientY)) return;
     const r = shell.getBoundingClientRect();
     joy.active = true; joy.id = e.pointerId;
     joy.startX = e.clientX - r.left; joy.startY = e.clientY - r.top;
@@ -2195,18 +2320,96 @@
 
   skCleave.onclick = () => triggerCleave();
   skHorn.onclick = () => triggerHorn();
+  if (btnNextWave) btnNextWave.onclick = () => skipWavePrep();
+
+  function addCameraShake(amount = 0.35, dur = 0.18) {
+    if (!state?.camera) return;
+    state.camera.shake = Math.min(1.1, Math.max(state.camera.shake || 0, amount));
+    state.camera.shakeDur = Math.max(state.camera.shakeDur || 0, dur);
+  }
+
+  function applyHeroRecoil(strength = 1) {
+    const h = state?.hero;
+    if (!h) return;
+    // Rider lean on the saddle only — no mount kick / camera punch.
+    h.recoil = Math.min(1.15, (h.recoil || 0) + 0.62 * strength);
+  }
+
+  function applyHeroRiderLean(amount) {
+    const body = state?.hero?.gfx?.bodyGrp;
+    if (!body) return;
+    const mrig = body.userData.mountedRig;
+    if (mrig?.rider && mrig.riderBase) {
+      const b = mrig.riderBase;
+      const lean = Math.min(1.15, Math.max(0, amount || 0));
+      // Tip the archer back in the saddle; horse stays planted.
+      mrig.rider.rotation.x = b.rotX - lean * 0.46;
+      mrig.rider.position.set(b.x, b.y + lean * 0.04, b.z - lean * 0.12);
+      body.rotation.x = 0;
+      body.position.z = 0;
+      return;
+    }
+    // Procedural fallback before the mounted GLB finishes loading.
+    body.rotation.x = -amount * 0.2;
+    body.position.z = -amount * 0.08;
+  }
+
+  function spawnFloatingText(x, y, z, text, color = '#fff4d8', size = 14) {
+    if (!state?.floatingTexts) return;
+    state.floatingTexts.push({
+      x: x + (Math.random() - 0.5) * 0.4,
+      y,
+      z: z + (Math.random() - 0.5) * 0.3,
+      text: String(text),
+      color,
+      size,
+      life: 0.72,
+      maxLife: 0.72,
+      vy: 1.9
+    });
+    if (state.floatingTexts.length > 48) state.floatingTexts.shift();
+  }
+
+  function spawnExplosion3D(x, z, scale = 1) {
+    spawnDust3D(x, z, Math.round(7 * scale));
+    const flash = new THREE.Mesh(GEO.sphere1, MAT.fireFlash);
+    flash.position.set(x, 0.55, z);
+    flash.scale.setScalar(0.95 * scale);
+    worldGroup.add(flash);
+    state.particles.push({ x, y: 0.55, z, vx: 0, vy: 0.6, vz: 0, life: 0.22, maxLife: 0.22, mesh: flash, expandScale: 2.1 * scale });
+
+    const core = new THREE.Mesh(GEO.sphere1, MAT.fireCore);
+    core.position.set(x, 0.5, z);
+    core.scale.setScalar(0.55 * scale);
+    worldGroup.add(core);
+    state.particles.push({ x, y: 0.5, z, vx: 0, vy: 0.4, vz: 0, life: 0.14, maxLife: 0.14, mesh: core, expandScale: 1.3 * scale });
+  }
+
+  function skipWavePrep() {
+    if (!state || state.over || state.paused || state.waveState !== 'prep') return;
+    const bonus = Math.max(2, Math.ceil(state.waveTimer) * 3);
+    state.hero.gold += bonus;
+    state.totalGoldEarned += bonus;
+    SFX.coin(2);
+    spawnFloatingText(state.hero.x, 2.6, state.hero.z, `+${bonus}G`, '#ffe08a', 17);
+    startNextWave();
+    showBanner(`提前开波！获得整备奖励 +${bonus} 金币`, 2.2);
+    updateHUD();
+  }
 
   function triggerCleave() {
-    if (state.over || state.hero.cleaveCd > 0) return;
+    if (state.over || state.paused || state.hero.cleaveCd > 0) return;
     const h = state.hero;
     h.cleaveCd = h.cleaveMaxCd; h.cleaveFlash = 0.42;
     h.gfx.cleaveRing.rotation.z = h.rotY - Math.PI / 2;
     h.gfx.cleaveRing.visible = true;
     window.KingdomModels?.action(h.gfx.bodyGrp, 'volley');
     SFX.volley();
+    applyHeroRecoil(1.55);
     const fx = Math.sin(h.rotY), fz = Math.cos(h.rotY);
-    for (let i = -2; i <= 2; i++) {
-      const ang = h.rotY + i * 0.22;
+    const fanHalf = 2 + (h.level >= 4 ? 1 : 0);
+    for (let i = -fanHalf; i <= fanHalf; i++) {
+      const ang = h.rotY + i * 0.2;
       const glbArrow = window.KingdomModels?.getArrowMesh(1.6);
       const arrow = glbArrow || new THREE.Mesh(GEO.heroArrow, MAT.ivory);
       arrow.position.set(h.x, 1.65, h.z);
@@ -2215,18 +2418,19 @@
         kind: glbArrow ? 'hero-arrow-glb' : 'hero-arrow',
         x: h.x, y: 1.65, z: h.z,
         tx: h.x + Math.sin(ang) * 8.5, tz: h.z + Math.cos(ang) * 8.5,
-        target: null, speed: 28, dmg: 0, mesh: arrow
+        target: null, speed: 28, dmg: 0, mesh: arrow, trail: [{ x: h.x, y: 1.65, z: h.z }], trailColor: '#7ce1d3'
       });
     }
+    const volleyDmg = 24 + state.wave * 2 + (h.level || 0) * 7;
     state.enemies.forEach(en => {
       const dx = en.x - h.x, dz = en.z - h.z, d = Math.hypot(dx, dz);
       const forward = (dx * fx + dz * fz) / Math.max(0.001, d);
-      if (d < 8.2 && forward > 0.34) damageEnemy(en, 54);
+      if (d < 8.4 && forward > 0.32) damageEnemy(en, volleyDmg, { color: '#7ce1d3', size: 16 });
     });
   }
 
   function triggerHorn() {
-    if (state.over || state.hero.hornCd > 0) return;
+    if (state.over || state.paused || state.hero.hornCd > 0) return;
     state.hero.hornCd = state.hero.hornMaxCd; state.hero.buffTimer = 6.5;
     SFX.horn();
     showBanner('全军鼓舞：攻速与移速提升', 2.0);
@@ -2385,14 +2589,14 @@
     const z = portal.z + (Math.random() - 0.5) * 0.35;
     const laneX = LANE_BASE_X[lane];
     const curvePhase = Math.random() * Math.PI * 2;
-    const wS = 1 + (state.wave - 1) * 0.13;
+    const wS = 1.1 + (state.wave - 1) * 0.12;
     const cfg = {
       grunt:   { hp: 36 * wS,          spd: 2.7,  dmg: 8,  rng: 1.0,  rate: 0.9,  rew: 3,   elite: false },
-      wolf:    { hp: 28 * wS,          spd: 4.4,  dmg: 7,  rng: 0.95, rate: 0.7,  rew: 3,   elite: false },
-      giant:   { hp: 180 * wS,         spd: 1.8,  dmg: 20, rng: 1.25, rate: 1.4,  rew: 10,  elite: true },
-      thief:   { hp: 62 * wS,          spd: 4.8,  dmg: 5,  rng: 0.9,  rate: 0.8,  rew: 12,  elite: true },
-      warlord: { hp: 280 + state.wave * 28, spd: 2.1, dmg: 26, rng: 1.4, rate: 1.2, rew: 20, elite: true },
-      boss:    { hp: 720 + state.wave * 50, spd: 1.65, dmg: 38, rng: 1.7, rate: 1.45, rew: 40, elite: true }
+      wolf:    { hp: 30 * wS,          spd: 4.4,  dmg: 7,  rng: 0.95, rate: 0.7,  rew: 3,   elite: false },
+      giant:   { hp: 220 * wS,         spd: 1.8,  dmg: 20, rng: 1.25, rate: 1.4,  rew: 10,  elite: true },
+      thief:   { hp: 80 * wS,          spd: 4.8,  dmg: 5,  rng: 0.9,  rate: 0.8,  rew: 12,  elite: true },
+      warlord: { hp: 360 + state.wave * 32, spd: 2.1, dmg: 26, rng: 1.4, rate: 1.2, rew: 20, elite: true },
+      boss:    { hp: 900 + state.wave * 60, spd: 1.65, dmg: 38, rng: 1.7, rate: 1.45, rew: 40, elite: true }
     }[kind];
     state.enemies.push({
       kind, lane, laneX, laneRoadX: LANE_BASE_X[lane], formOffset, passedRally: false,
@@ -2455,10 +2659,28 @@
     }
   }
 
-  function damageEnemy(en, dmg) {
+  function damageHero(dmg) {
+    const hero = state.hero;
+    if (!hero || hero.hp <= 0) return;
+    hero.hp = Math.max(0, hero.hp - dmg);
+    hero.hurtFlash = 0.18;
+    spawnFloatingText(hero.x, 2.5, hero.z, `-${Math.round(dmg)}`, '#ff7b7b', 15);
+    addCameraShake(0.22, 0.12);
+    if (hero.hp <= 0) {
+      hero.hp = 0;
+      endGame(false);
+    }
+  }
+
+  function damageEnemy(en, dmg, opts = {}) {
+    if (!en || en.dead) return;
     en.hp -= dmg; en.flash = 0.12;
+    const showDmg = Math.max(1, Math.round(dmg));
+    const yOff = en.kind === 'boss' ? 3.1 : en.kind === 'warlord' ? 2.5 : en.kind === 'giant' ? 2.2 : 1.75;
+    spawnFloatingText(en.x, yOff, en.z, `-${showDmg}`, opts.color || (showDmg >= 45 ? '#ffe08a' : '#fff4d8'), opts.size || (showDmg >= 45 ? 16 : 13));
     if (en.hp <= 0 && !en.dead) {
       en.dead = true; state.kills++;
+      if (en.kind === 'boss' || en.kind === 'warlord') addCameraShake(0.5, 0.24);
       spawnFallenCorpse(en.mesh, en.x, en.z, false);
       SFX.kill();
       // Drop physical 1-gold coins that scatter on the ground for the player to pick up one by one.
@@ -2506,7 +2728,7 @@
 
   // ==================== UPDATE LOOP ====================
   function update(dt) {
-    if (state.over) return;
+    if (state.over || state.paused) return;
     state.time += dt;
     if (state.bannerTimer > 0) {
       state.bannerTimer -= dt;
@@ -2537,6 +2759,8 @@
     }
     h.gfx.shotCd = Math.max(0, h.gfx.shotCd - dt);
     h.gfx.shotFlash = Math.max(0, h.gfx.shotFlash - dt);
+    if (h.recoil > 0) h.recoil = Math.max(0, h.recoil - dt * 4.4);
+    if (h.hurtFlash > 0) h.hurtFlash = Math.max(0, h.hurtFlash - dt);
     if (h.hornCd > 0) h.hornCd = Math.max(0, h.hornCd - dt);
     if (h.buffTimer > 0) h.buffTimer = Math.max(0, h.buffTimer - dt);
     h.gfx.buffRing.visible = h.buffTimer > 0;
@@ -2558,11 +2782,13 @@
 
     h.gfx.root.position.set(h.x, 0, h.z);
     h.gfx.bodyGrp.rotation.y = h.rotY;
+    const recoilAmt = h.recoil || 0;
+    applyHeroRiderLean(recoilAmt);
     if (h.gfx.bodyGrp.userData.mountedRig || h.gfx.bodyGrp.userData.glbRig) {
       h.gfx.bodyGrp.position.y = 0;
       window.KingdomModels?.update(h.gfx.bodyGrp, dt, ilen > 0.05);
     } else {
-      h.gfx.bodyGrp.position.y = ilen > 0.05 ? Math.abs(Math.sin(h.anim)) * 0.09 : Math.sin(state.time * 2) * 0.018;
+      h.gfx.bodyGrp.position.y = (ilen > 0.05 ? Math.abs(Math.sin(h.anim)) * 0.09 : Math.sin(state.time * 2) * 0.018);
     }
     h.gfx.volleyArrow.visible = h.cleaveFlash > 0;
     h.gfx.stackGrp.position.set(0.64, 1.08 + h.gfx.bodyGrp.position.y, -0.38);
@@ -2579,6 +2805,15 @@
     // Lush isometric-ish camera — wider desktop aspect pulls back; wheel zoom scales distance.
     state.camera.x += (h.x - state.camera.x) * Math.min(1, dt * 6.5);
     state.camera.z += (h.z - state.camera.z) * Math.min(1, dt * 6.5);
+    let shakeX = 0, shakeY = 0;
+    if (state.camera.shake > 0.001) {
+      const mag = state.camera.shake;
+      shakeX = (Math.random() - 0.5) * 2 * mag;
+      shakeY = (Math.random() - 0.5) * 1.4 * mag;
+      const decay = state.camera.shakeDur > 0 ? dt / state.camera.shakeDur : dt * 6;
+      state.camera.shake = Math.max(0, state.camera.shake - mag * Math.min(1, decay * 2.2));
+      if (state.camera.shake < 0.01) state.camera.shake = 0;
+    }
     camZoomSmooth += (camZoom - camZoomSmooth) * Math.min(1, dt * 12);
     const aspect = viewW / Math.max(1, viewH);
     const wide = aspect >= 1.15;
@@ -2587,29 +2822,47 @@
     const camY = (ultra ? 28.5 : wide ? 26.2 : 20.5) * z;
     const camBack = (ultra ? 31.5 : wide ? 29.0 : 22.5) * z;
     const camSide = wide ? 0.2 : 1.4;
-    camera.position.set(state.camera.x + camSide, camY, state.camera.z + camBack);
-    camera.lookAt(state.camera.x, 1.1, state.camera.z - (wide ? 0.8 : 2.2));
+    camera.position.set(state.camera.x + camSide + shakeX, camY + shakeY, state.camera.z + camBack);
+    camera.lookAt(state.camera.x + shakeX * 0.4, 1.1 + shakeY * 0.3, state.camera.z - (wide ? 0.8 : 2.2));
     dirLight.position.set(state.camera.x + (wide ? 20 : 14), 30, state.camera.z + 10);
     dirLight.target.position.set(state.camera.x, 0, state.camera.z);
 
     // The archer holds a defensive lane and fires at the nearest visible threat.
     if (h.gfx.shotCd <= 0 && state.enemies.length) {
-      let target = null, bestD = 12.5;
+      const heroRange = 12.5 + (h.level || 0) * 0.9;
+      const candidates = [];
       state.enemies.forEach(en => {
+        if (en.dead) return;
         const d = Math.hypot(en.x - h.x, en.z - h.z);
-        if (d < bestD) { bestD = d; target = en; }
+        if (d < heroRange) candidates.push({ en, d });
       });
-      if (target) {
-        h.gfx.shotCd = h.buffTimer > 0 ? 0.29 : 0.41;
-        h.gfx.shotFlash = 0.12;
+      if (candidates.length) {
+        candidates.sort((a, b) => a.d - b.d);
+        const target = candidates[0].en;
+        const rateMul = Math.max(0.65, 1 - (h.level || 0) * 0.08);
+        h.gfx.shotCd = (h.buffTimer > 0 ? 0.28 : 0.4) * rateMul;
+        h.gfx.shotFlash = 0.14;
         const dx = target.x - h.x, dz = target.z - h.z;
         h.rotY = Math.atan2(dx, dz);
         window.KingdomModels?.action(h.gfx.bodyGrp, 'shoot');
-        const glbArrow = window.KingdomModels?.getArrowMesh(1.6);
-        const arrow = glbArrow || new THREE.Mesh(GEO.heroArrow, MAT.ivory);
-        arrow.position.set(h.x, 1.65, h.z);
-        worldGroup.add(arrow);
-        state.projectiles.push({ kind: glbArrow ? 'hero-arrow-glb' : 'hero-arrow', x: h.x, y: 1.65, z: h.z, tx: target.x, tz: target.z, target, speed: 25, dmg: 22, mesh: arrow });
+        const shots = 1 + ((h.level || 0) >= 2 ? 1 : 0) + ((h.level || 0) >= 4 ? 1 : 0);
+        // ~half a grunt so two shots drop one; scales with wave HP growth.
+        const arrowDmg = 20 + state.wave * 2 + (h.level || 0) * 3;
+        for (let s = 0; s < shots; s++) {
+          const shotTarget = candidates[s % candidates.length].en;
+          const glbArrow = window.KingdomModels?.getArrowMesh(1.6);
+          const arrow = glbArrow || new THREE.Mesh(GEO.heroArrow, MAT.ivory);
+          arrow.position.set(h.x, 1.65, h.z);
+          worldGroup.add(arrow);
+          state.projectiles.push({
+            kind: glbArrow ? 'hero-arrow-glb' : 'hero-arrow',
+            x: h.x, y: 1.65, z: h.z, tx: shotTarget.x, tz: shotTarget.z, target: shotTarget,
+            speed: 48, dmg: arrowDmg, mesh: arrow, heroShot: true,
+            trail: [{ x: h.x, y: 1.65, z: h.z }],
+            trailColor: h.buffTimer > 0 ? '#ffe08a' : '#fff4d8'
+          });
+        }
+        applyHeroRecoil(0.75 + shots * 0.18);
         SFX.shoot();
       }
     }
@@ -2720,50 +2973,18 @@
       window.KingdomModels?.update(w.mesh, dt, moved > 0.001);
     });
 
+    // Pads are click-to-buy only; rings just pulse as hover/near hints.
     let onBranchPad = false;
     for (let i = state.pads.length - 1; i >= 0; i--) {
       const p = state.pads[i];
       if (!p || !p.ring) continue;
       const distPad = Math.hypot(h.x - p.x, h.z - p.z);
-      if (p.lockUntilExit) {
-        if (distPad > 2.3) p.lockUntilExit = false;
-        else { p.charge = 0; p.ring.visible = false; continue; }
-      }
-      if (distPad < 1.45) {
-        if (p.kind === 'tower_branch') onBranchPad = true;
-        if (p.charge < 0.35) {
-          p.charge += dt;
-          p.ring.visible = true;
-          const sc = 0.4 + (p.charge / 0.35) * 0.65;
-          p.ring.scale.setScalar(sc);
-        } else {
-          p.ring.visible = false;
-          if (p.kind === 'tower_branch') {
-            openTowerChoice(p.target);
-          } else {
-            const need = p.cost - p.paid;
-            if (need > 0 && h.gold > 0) {
-              p.spendAcc = (p.spendAcc || 0) + dt * 48;
-              const step = Math.min(need, h.gold, Math.floor(p.spendAcc));
-              if (step > 0) {
-                p.spendAcc -= step; h.gold -= step; p.paid += step;
-                SFX.pay(p.paid / p.cost);
-                spawnFlyingCoin3D(h.x, 1.4, h.z, p.x, 0.2, p.z, false);
-                const remStr = String(Math.max(0, p.cost - p.paid));
-                if (remStr !== p.lastShownCost) {
-                  p.lastShownCost = remStr;
-                  p.mesh.material.map.dispose();
-                  p.mesh.material.map = makeIconBadgeTexture(p.icon, remStr);
-                  p.mesh.material.needsUpdate = true;
-                }
-              }
-            }
-            if (p.paid >= p.cost) completePad(p);
-          }
-        }
-      } else {
-        p.charge = Math.max(0, p.charge - dt * 2.5);
-        p.ring.visible = false;
+      const near = distPad < 2.4;
+      if (near && p.kind === 'tower_branch') onBranchPad = true;
+      p.ring.visible = near;
+      if (near) {
+        const pulse = 0.95 + Math.sin(state.time * 6 + i) * 0.08;
+        p.ring.scale.setScalar(pulse);
       }
     }
     if (!onBranchPad && state.activeTowerChoice) closeTowerChoice();
@@ -2879,7 +3100,9 @@
               speed: primary === 'cannon' ? 14 : 21,
               dmg, splash, chillTime, chillSlow,
               impactSfx: primary === 'cannon' ? 'cannon' : primary === 'ice' ? 'ice' : 'hit',
-              mesh: pm
+              mesh: pm,
+              trail: [{ x: t.x, y: startY, z: t.z }],
+              trailColor: primary === 'cannon' ? '#ffb35c' : primary === 'ice' ? '#7ce1d3' : '#ffe8a3'
             });
           }
         }
@@ -2888,21 +3111,35 @@
 
     for (let i = state.projectiles.length - 1; i >= 0; i--) {
       const pr = state.projectiles[i];
-      if (pr.target && !pr.target.dead) { pr.tx = pr.target.x; pr.tz = pr.target.z; }
-      const dx = pr.tx - pr.x, dy = 0.6 - pr.y, dz = pr.tz - pr.z;
+      if (pr.target && !pr.target.dead && (pr.target.hp === undefined || pr.target.hp > 0)) { pr.tx = pr.target.x; pr.tz = pr.target.z; }
+      const dx = pr.tx - pr.x, dy = (pr.enemyShot ? 1.1 : 0.6) - pr.y, dz = pr.tz - pr.z;
       const dist = Math.hypot(dx, dy, dz);
-      if (dist < 0.6) {
+      const hitR = pr.heroShot ? 1.25 : 0.65;
+      if (dist < hitR) {
         const splash = pr.splash || 0;
-        if (pr.isTower) {
+        if (pr.enemyShot) {
+          SFX.hit();
+          spawnDust3D(pr.tx, pr.tz, 3);
+          if (pr.tType === 'hero') damageHero(pr.dmg);
+          else if (pr.tType === 'ally' && pr.target && pr.target.hp > 0) { pr.target.hp -= pr.dmg; pr.target.flash = 0.12; }
+          else if (pr.tType === 'tower' && pr.target && pr.target.built) damageTower(pr.target, pr.dmg);
+          else if (pr.tType === 'keep') { state.keep.hp -= pr.dmg; if (state.keep.hp <= 0) { state.keep.hp = 0; endGame(false); } }
+        } else if (pr.isTower) {
           if (pr.impactSfx === 'cannon') SFX.cannon(); else if (pr.impactSfx === 'ice') SFX.ice(); else SFX.hit();
+          const dmgOpts = pr.kind === 'cannon' ? { color: '#ffad5a', size: 15 } : pr.kind === 'ice' ? { color: '#7ce1d3', size: 14 } : {};
           if (splash > 0.2) {
             state.enemies.forEach(en => {
               if (Math.hypot(en.x - pr.tx, en.z - pr.tz) <= splash) {
-                damageEnemy(en, pr.dmg);
+                damageEnemy(en, pr.dmg, dmgOpts);
                 if (pr.chillTime) { en.chill = Math.max(en.chill, pr.chillTime); en.chillSlow = pr.chillSlow; }
               }
             });
-            spawnDust3D(pr.tx, pr.tz, pr.kind === 'cannon' ? 8 : 4);
+            if (pr.kind === 'cannon') {
+              spawnExplosion3D(pr.tx, pr.tz, 0.9 + splash * 0.14);
+              addCameraShake(Math.min(0.45, 0.22 + splash * 0.05), 0.18);
+            } else {
+              spawnDust3D(pr.tx, pr.tz, 4);
+            }
             const ringMat = pr.kind === 'ice' || (pr.chillTime && pr.kind !== 'cannon') ? MAT.iceShard : MAT.goldCoin;
             const ring = new THREE.Mesh(GEO.ring, ringMat);
             ring.position.set(pr.tx, 0.14, pr.tz);
@@ -2911,23 +3148,40 @@
             state.particles.push({ x: pr.tx, y: 0.14, z: pr.tz, vx: 0, vy: 0, vz: 0, life: 0.28, maxLife: 0.28, mesh: ring, staticRing: true });
           } else {
             if (pr.target && !pr.target.dead) {
-              damageEnemy(pr.target, pr.dmg);
+              damageEnemy(pr.target, pr.dmg, dmgOpts);
               if (pr.chillTime) { pr.target.chill = Math.max(pr.target.chill, pr.chillTime); pr.target.chillSlow = pr.chillSlow; }
             } else {
-              state.enemies.forEach(en => { if (Math.hypot(en.x - pr.tx, en.z - pr.tz) <= 0.9) damageEnemy(en, pr.dmg); });
+              state.enemies.forEach(en => { if (Math.hypot(en.x - pr.tx, en.z - pr.tz) <= 0.9) damageEnemy(en, pr.dmg, dmgOpts); });
             }
           }
         } else if (pr.kind === 'cannon') {
           SFX.cannon();
-          spawnDust3D(pr.tx, pr.tz, 6);
-          state.enemies.forEach(en => { if (Math.hypot(en.x - pr.tx, en.z - pr.tz) <= 3.0) damageEnemy(en, pr.dmg); });
+          spawnExplosion3D(pr.tx, pr.tz, 1.1);
+          addCameraShake(0.32, 0.18);
+          state.enemies.forEach(en => { if (Math.hypot(en.x - pr.tx, en.z - pr.tz) <= 3.0) damageEnemy(en, pr.dmg, { color: '#ffad5a', size: 15 }); });
         } else if (pr.kind === 'ice') {
           SFX.ice();
-          state.enemies.forEach(en => { if (Math.hypot(en.x - pr.tx, en.z - pr.tz) <= 3.1) { damageEnemy(en, pr.dmg); en.chill = 2.4; } });
+          state.enemies.forEach(en => { if (Math.hypot(en.x - pr.tx, en.z - pr.tz) <= 3.1) { damageEnemy(en, pr.dmg, { color: '#7ce1d3', size: 14 }); en.chill = 2.4; } });
           const ring = new THREE.Mesh(GEO.ring, MAT.iceShard);
           ring.position.set(pr.tx, 0.15, pr.tz); ring.scale.setScalar(2.8);
           worldGroup.add(ring);
           state.particles.push({ x: pr.tx, y: 0.15, z: pr.tz, vx: 0, vy: 0, vz: 0, life: 0.25, maxLife: 0.25, mesh: ring, staticRing: true });
+        } else if (pr.heroShot || pr.kind === 'hero-arrow' || pr.kind === 'hero-arrow-glb') {
+          // Always resolve hero shots: prefer locked target, else nearest grunt at impact.
+          if (pr.dmg > 0) {
+            SFX.hit();
+            if (pr.target && !pr.target.dead) {
+              damageEnemy(pr.target, pr.dmg);
+            } else {
+              let best = null, bd = 1.8;
+              state.enemies.forEach(en => {
+                if (en.dead) return;
+                const d = Math.hypot(en.x - pr.tx, en.z - pr.tz);
+                if (d < bd) { bd = d; best = en; }
+              });
+              if (best) damageEnemy(best, pr.dmg);
+            }
+          }
         } else if (pr.target && !pr.target.dead) {
           damageEnemy(pr.target, pr.dmg);
           SFX.hit();
@@ -2938,11 +3192,15 @@
         pr.x += (dx / dist) * pr.speed * dt;
         pr.y += (dy / dist) * pr.speed * dt;
         pr.z += (dz / dist) * pr.speed * dt;
+        if (pr.trail) {
+          pr.trail.push({ x: pr.x, y: pr.y, z: pr.z });
+          if (pr.trail.length > 6) pr.trail.shift();
+        }
         pr.mesh.position.set(pr.x, pr.y, pr.z);
         if (pr.kind === 'hero-arrow') {
           pr.mesh.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), new THREE.Vector3(dx, dy, dz).normalize());
         } else {
-          pr.mesh.lookAt(pr.tx, 0.6, pr.tz);
+          pr.mesh.lookAt(pr.tx, pr.enemyShot ? 1.1 : 0.6, pr.tz);
         }
       }
     }
@@ -2995,18 +3253,21 @@
       const spd = en.speed * (en.chill > 0 ? (en.chillSlow ?? 0.55) : 1);
 
       let target = null, bestD = 999, tType = 'keep', bestFence = null, bestFenceD = 999;
+      // Prefer the hero when close enough to threaten them.
+      if (h.hp > 0) {
+        const hd = Math.hypot(h.x - en.x, h.z - en.z);
+        if (hd < 5.2) { bestD = hd; target = h; tType = 'hero'; }
+      }
       state.towers.forEach(t => {
         if (t.built && t.hp > 0) {
           const d = Math.hypot(t.x - en.x, t.z - en.z);
           if (d < 5.8 && d < bestD) { bestD = d; target = t; tType = 'tower'; }
         }
       });
-      if (!target) {
-        state.allies.forEach(a => {
-          const d = Math.hypot(a.x - en.x, a.z - en.z);
-          if (d < 6.2 && d < bestD) { bestD = d; target = a; tType = 'ally'; }
-        });
-      }
+      state.allies.forEach(a => {
+        const d = Math.hypot(a.x - en.x, a.z - en.z);
+        if (d < 6.2 && d < bestD) { bestD = d; target = a; tType = 'ally'; }
+      });
       if (!target) { target = state.keep; bestD = Math.hypot(target.x - en.x, target.z - en.z); tType = 'keep'; }
 
       // Fences & gates: attack if the fence blocks the way to our goal, or a siege unit smashes a nearby fence.
@@ -3044,13 +3305,14 @@
           navigateUnit(en, near.x, near.z, spd, dt, r, en.mesh, 0);
         }
       } else {
-        const rangeBonus = tType === 'keep' ? 1.4 : tType === 'tower' ? 0.95 : 0.35;
+        const rangeBonus = tType === 'keep' ? 1.4 : tType === 'tower' ? 0.95 : tType === 'hero' ? 0.55 : 0.35;
         if (bestD <= en.range + rangeBonus) {
           en.mesh.rotation.y = Math.atan2(target.x - en.x, target.z - en.z);
           if (en.cd <= 0) {
             en.cd = en.atkRate;
             window.KingdomModels?.action(en.mesh, '1H_Melee_Attack_Chop');
             if (tType === 'ally') { target.hp -= en.dmg; target.flash = 0.12; }
+            else if (tType === 'hero') damageHero(en.dmg);
             else if (tType === 'tower') damageTower(target, en.dmg);
             else { state.keep.hp -= en.dmg; if (state.keep.hp <= 0) { state.keep.hp = 0; endGame(false); } }
           }
@@ -3332,10 +3594,6 @@
       spawnDust3D(p.target.midX, p.target.midZ, 12);
       SFX.build();
       showBanner(`围栏与城门升至 Lv.${p.target.level}：耐久 ${p.target.maxHp}，城门更坚固！`, 2.2);
-      rebuildPads();
-      // One deliberate pad visit per level: step off before buying the next level.
-      const nextPad = state.pads.find(np => np.kind === 'fence_upgrade' && np.target === p.target);
-      if (nextPad) { nextPad.lockUntilExit = true; nextPad.paid = 0; nextPad.paidStr = ''; }
     }
     rebuildPads();
   }
@@ -3356,6 +3614,7 @@
 
   function endGame(win) {
     state.over = true; closeTowerChoice();
+    setPaused(false);
     if (win) SFX.victory(); else SFX.defeat();
     const canContinue = win && !state.endless && state.wave >= state.maxWaves;
     state.endlessOffer = canContinue;
@@ -3415,8 +3674,21 @@
   function render2DOverlay() {
     hctx.clearRect(0, 0, viewW, viewH);
 
-    const kp = projectToScreen(state.keep.x, 4.2, state.keep.z);
-    drawCapsuleHP(kp.x, kp.y, 58, 7, state.keep.hp / state.keep.maxHp, '#34d399');
+    // HP bars only during combat waves, or whenever something is not at full health.
+    const inCombat = state.waveState === 'combat' || state.enemies.length > 0;
+    const showHp = (hp, maxHp) => inCombat || hp < maxHp - 0.01;
+
+    if (showHp(state.keep.hp, state.keep.maxHp)) {
+      const kp = projectToScreen(state.keep.x, 4.2, state.keep.z);
+      drawCapsuleHP(kp.x, kp.y, 58, 7, state.keep.hp / state.keep.maxHp, '#34d399');
+    }
+
+    if (showHp(state.hero.hp, state.hero.maxHp) || state.hero.hurtFlash > 0) {
+      const hp = projectToScreen(state.hero.x, 2.55, state.hero.z);
+      const ratio = state.hero.hp / state.hero.maxHp;
+      const color = state.hero.hurtFlash > 0 ? '#fff4d8' : ratio < 0.35 ? '#f87171' : '#5eead4';
+      drawCapsuleHP(hp.x, hp.y, 52, 7, ratio, color);
+    }
 
     state.towers.forEach(t => {
       if (!t.built) return;
@@ -3434,30 +3706,38 @@
       hctx.fillStyle = t.level >= 5 ? '#ffe08a' : '#fff4d8';
       hctx.fillText(label, sp.x, sp.y + 0.5);
       hctx.restore();
-      if (t.hp < t.maxHp) {
+      if (showHp(t.hp, t.maxHp)) {
         drawCapsuleHP(sp.x, sp.y - 16, 40, 5, t.hp / t.maxHp, t.hp < t.maxHp * 0.35 ? '#f87171' : '#fbbf24');
       }
     });
     (state.activeFences || []).forEach(f => {
-      if (!f.broken && f.hp < f.maxHp) {
+      if (!f.broken && showHp(f.hp, f.maxHp)) {
         const sp = projectToScreen(f.midX, 2.3, f.midZ);
         drawCapsuleHP(sp.x, sp.y, 42, 5, f.hp / f.maxHp, f.hp < f.maxHp * 0.35 ? '#f87171' : '#fbbf24');
       }
     });
 
+    state.allies.forEach(a => {
+      if (a.hp <= 0 || !(showHp(a.hp, a.maxHp) || a.flash > 0)) return;
+      const sp = projectToScreen(a.x, 2.15, a.z);
+      const ratio = a.hp / a.maxHp;
+      drawCapsuleHP(sp.x, sp.y, 34, 5, ratio, ratio < 0.35 ? '#f87171' : '#60a5fa');
+    });
+
     state.enemies.forEach(en => {
-      if (en.elite && en.hp < en.maxHp) {
-        const yOff = en.kind === 'boss' ? 3.4 : en.kind === 'warlord' ? 2.8 : 1.9;
-        const bw = en.kind === 'boss' ? 68 : en.kind === 'warlord' ? 50 : 34;
-        const bc = en.kind === 'warlord' ? '#d946ef' : '#f87171';
+      if (en.dead || en.hp <= 0) return;
+      if (showHp(en.hp, en.maxHp) || en.flash > 0) {
+        const yOff = en.kind === 'boss' ? 3.4 : en.kind === 'warlord' ? 2.8 : en.kind === 'giant' ? 2.35 : 1.85;
+        const bw = en.kind === 'boss' ? 68 : en.kind === 'warlord' ? 50 : en.kind === 'giant' ? 42 : 30;
+        const bc = en.kind === 'warlord' ? '#d946ef' : en.kind === 'thief' ? '#c084fc' : '#f87171';
         const sp = projectToScreen(en.x, yOff, en.z);
         drawCapsuleHP(sp.x, sp.y, bw, 5, en.hp / en.maxHp, bc);
       }
       if (en.kind === 'thief' || en.kind === 'boss' || en.kind === 'warlord') {
-        const sp = projectToScreen(en.x, 1.2, en.z);
-        if (sp.x < 10 || sp.x > viewW - 10 || sp.y < 10 || sp.y > viewH - 10 || sp.z > 1) {
-          const cx = Math.max(24, Math.min(viewW - 24, sp.x));
-          const cy = Math.max(92, Math.min(viewH - 24, sp.z > 1 ? viewH - 24 : sp.y));
+        const edge = projectToScreen(en.x, 1.2, en.z);
+        if (edge.x < 10 || edge.x > viewW - 10 || edge.y < 10 || edge.y > viewH - 10 || edge.z > 1) {
+          const cx = Math.max(24, Math.min(viewW - 24, edge.x));
+          const cy = Math.max(92, Math.min(viewH - 24, edge.z > 1 ? viewH - 24 : edge.y));
           hctx.fillStyle = en.kind === 'thief' ? '#c084fc' : en.kind === 'warlord' ? '#d946ef' : '#f87171';
           hctx.strokeStyle = '#fff'; hctx.lineWidth = 2;
           hctx.beginPath(); hctx.arc(cx, cy, 15, 0, Math.PI * 2); hctx.fill(); hctx.stroke();
@@ -3488,8 +3768,10 @@
     const mw = miniCanvas.width / 2, mh = miniCanvas.height / 2;
     mctx.setTransform(2, 0, 0, 2, 0, 0);
     mctx.clearRect(0, 0, mw, mh);
-    const mx = x => ((x + 40) / 80) * mw;
-    const mz = z => ((z + 26) / 78) * mh;
+    const mapW = MAP_BOUNDS.maxX - MAP_BOUNDS.minX;
+    const mapH = MAP_BOUNDS.maxZ - MAP_BOUNDS.minZ;
+    const mx = x => ((x - MAP_BOUNDS.minX) / mapW) * mw;
+    const mz = z => ((z - MAP_BOUNDS.minZ) / mapH) * mh;
 
     mctx.fillStyle = '#294b3d';
     mctx.fillRect(0, 0, mw, mh);

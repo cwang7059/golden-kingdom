@@ -10,6 +10,12 @@ const ICON_PATHS = {
   restart: [
     { d: 'M4 8V3m0 5h5M5.2 7a8 8 0 1 1-1 7M12 8v4l3 2' }
   ],
+  pause: [
+    { d: 'M7 5h3v14H7zM14 5h3v14h-3z', fill: true }
+  ],
+  play: [
+    { d: 'M8 5v14l11-7z', fill: true }
+  ],
   coin: [
     { d: 'M12 2.5a9.5 9.5 0 1 0 0 19 9.5 9.5 0 0 0 0-19Z' },
     { d: 'M12 5.4a6.6 6.6 0 1 0 0 13.2 6.6 6.6 0 0 0 0-13.2Z' },

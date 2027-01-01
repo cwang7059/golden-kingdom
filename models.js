@@ -283,7 +283,19 @@
 
       target.clear();
       target.add(content);
-      target.userData.mountedRig = { content, horseRig, riderRig, bowRig };
+      target.userData.mountedRig = {
+        content,
+        horseRig,
+        riderRig,
+        bowRig,
+        rider,
+        riderBase: {
+          x: rider.position.x,
+          y: rider.position.y,
+          z: rider.position.z,
+          rotX: rider.rotation.x
+        }
+      };
       target.userData.modelKey = 'mountedArcher';
       target.traverse(node => {
         if (node.isMesh) node.userData.baseMaterial = node.material;
