@@ -17,6 +17,8 @@
   const uiWave = document.getElementById('ui-wave');
   const uiWaveTip = document.getElementById('ui-wave-tip');
   const uiWaveFill = document.getElementById('ui-wave-fill');
+  const btnNextWave = document.getElementById('btn-next-wave');
+  const uiSkipBonus = document.getElementById('ui-skip-bonus');
   const bannerEl = document.getElementById('banner');
   const skCleave = document.getElementById('sk-cleave');
   const skHorn = document.getElementById('sk-horn');
@@ -188,6 +190,7 @@
   };
   document.getElementById('btn-reset').onclick = () => initGame();
   document.getElementById('modal-restart').onclick = () => initGame();
+  document.getElementById('modal-continue').onclick = () => continueEndless();
 
   // ==================== MATERIALS & RENDERER ====================
   const {
@@ -222,7 +225,7 @@
   scene.background = new THREE.Color(0x9fc8d4);
   scene.fog = new THREE.Fog(0xb9cfcd, 48, 96);
 
-  const camera = new THREE.PerspectiveCamera(36, 9 / 16, 0.4, 160);
+  const camera = new THREE.PerspectiveCamera(36, 9 / 16, 0.4, 200);
 
   (function buildSky() {
     const skyGeo = new THREE.SphereGeometry(110, 40, 20);
@@ -354,8 +357,9 @@
     warlordAura: new THREE.MeshBasicMaterial({ color: 0xc44dff, transparent: true, opacity: 0.65, side: THREE.DoubleSide, depthWrite: false }),
     flashWhite: new THREE.MeshBasicMaterial({ color: 0xffffff }),
     chillIce: solid(0x68c6d4, { emissive: 0x174853, emissiveIntensity: 0.24 }),
-    corpse: solid(0x9da9aa),
     smoke: new THREE.MeshBasicMaterial({ color: 0xcbd2cd, transparent: true, opacity: 0.42 }),
+    fireFlash: new THREE.MeshBasicMaterial({ color: 0xff9b3d, transparent: true, opacity: 0.86, depthWrite: false }),
+    fireCore: new THREE.MeshBasicMaterial({ color: 0xfff1a8, transparent: true, opacity: 0.95, depthWrite: false }),
     iceShard: solid(0x68c6d4, { emissive: 0x174853, emissiveIntensity: 0.3 }),
     cannonBall: solid(0x303a42),
     arrow: solid(0xdec374, { emissive: 0x50400c, emissiveIntensity: 0.18 }),
@@ -385,15 +389,14 @@
     projArrow: new THREE.BoxGeometry(0.11, 0.11, 0.55),
     projBall: new THREE.SphereGeometry(0.22, 8, 6),
     projIce: new THREE.OctahedronGeometry(0.26),
-    heroArrow: new THREE.CylinderGeometry(0.035, 0.035, 0.72, 5),
-    corpseBox: new THREE.BoxGeometry(0.7, 0.2, 0.9)
+    heroArrow: new THREE.CylinderGeometry(0.035, 0.035, 0.72, 5)
   };
   GEO.coinMats = [MAT.goldCoinRim, MAT.goldCoin, MAT.goldCoin];
   const SHARED_GEOS = new Set(Object.values(GEO).filter(v => v && v.isBufferGeometry));
   // Dispose non-shared geometries when rebuilding procedural meshes (never dispose shared GEO/GLB geometries).
   function disposeTreeGeometries(root) {
     root?.traverse(node => {
-      if (node.isMesh && node.geometry && !SHARED_GEOS.has(node.geometry)) node.geometry.dispose();
+      if (node.isMesh && node.geometry && !SHARED_GEOS.has(node.geometry) && !node.userData.glbOwned) node.geometry.dispose();
     });
   }
 
@@ -444,13 +447,17 @@
   let portalPulses = [];
 
   const PORTALS = {
-    left: { x: -14, z: 34 },
-    center: { x: 0, z: 34 },
-    right: { x: 14, z: 34 }
+    left: { x: -18, z: 44 },
+    center: { x: 0, z: 44 },
+    right: { x: 18, z: 44 }
   };
 
   let viewW = 450, viewH = 800;
   let state;
+  let camZoom = 1;
+  let camZoomSmooth = 1;
+  const CAM_ZOOM_MIN = 0.62;
+  const CAM_ZOOM_MAX = 1.9;
 
   function makeShadow(mesh, cast = true, recv = true) {
     mesh.traverse(c => {
@@ -512,19 +519,28 @@
 
   // KayKit CC0 & local GLB roles: procedural meshes stay as fallback until the GLB arrives.
   const GLB_ROLES = {
-    hero:  { key: 'knight',   height: 1.9,  tint: '#ffffff' },
-    ally:  { key: 'knight',   height: 1.55, tint: '#9ec8ef' },
-    grunt: { key: 'skeleton', height: 1.45, tint: '#ffffff', emissiveBoost: 0.55 },
-    giant: { key: 'barbarian', height: 2.15, tint: '#ffb2a0' },
-    boss:  { key: 'barbarian', height: 2.65, tint: '#ff8f7a' },
-    thief: { key: 'rogue',    height: 1.5,  tint: '#d2c7ef' },
-    wolf:  { key: 'wolf',     height: 0.95, tint: '#ffffff', isStatic: true, rotationY: 0 },
-    warlord: { key: 'barbarian', height: 2.45, tint: '#e0a8ff' }
+    ally:    { key: 'knight',         height: 1.95, tint: '#9ec8ef', mounted: true },
+    grunt:   { key: 'skeleton',       height: 1.45, tint: '#ffffff', emissiveBoost: 0.55 },
+    wolf:    { key: 'skeletonMinion', height: 1.18, tint: '#e8b994', emissiveBoost: 0.45 },
+    giant:   { key: 'barbarian',      height: 2.15, tint: '#ffb2a0' },
+    boss:    { key: 'barbarian',      height: 2.65, tint: '#ff8f7a' },
+    thief:   { key: 'rogue',          height: 1.5,  tint: '#d2c7ef' },
+    warlord: { key: 'skeletonMage',   height: 2.25, tint: '#e6b8ff', emissiveBoost: 0.6 },
+    miner:   { key: 'rogueScout',     height: 1.28, tint: '#f3c66a' },
+    collector: { key: 'rogueScout',   height: 1.28, tint: '#7fdce8' }
   };
 
   function decorateWithGlb(target, role) {
     const cfg = GLB_ROLES[role];
     if (!cfg || !window.KingdomModels) return;
+    if (cfg.mounted && window.KingdomModels.attachMountedKnight) {
+      window.KingdomModels.attachMountedKnight(target, {
+        height: cfg.height,
+        tint: cfg.tint,
+        onLoad: mesh => makeShadow(mesh, true, false)
+      });
+      return;
+    }
     if (cfg.isStatic) {
       window.KingdomModels.attachStatic(target, cfg.key, {
         height: cfg.height,
@@ -585,65 +601,65 @@
     portalPulses = [];
 
     // Lush ground
-    const gMesh = new THREE.Mesh(new THREE.PlaneGeometry(130, 140), MAT.grass);
+    const gMesh = new THREE.Mesh(new THREE.PlaneGeometry(170, 180), MAT.grass);
     gMesh.rotation.x = -Math.PI / 2;
     gMesh.receiveShadow = true;
     worldGroup.add(gMesh);
 
     // Warm limestone courtyard with a proper cut-stone border.
-    const court = new THREE.Mesh(new THREE.PlaneGeometry(14.2, 14.2), MAT.court);
+    const court = new THREE.Mesh(new THREE.PlaneGeometry(18.4, 18.4), MAT.court);
     court.rotation.x = -Math.PI / 2;
-    court.position.set(0, 0.028, -4);
+    court.position.set(0, 0.028, -5);
     court.receiveShadow = true;
     worldGroup.add(court);
-    [-7.16, 7.16].forEach(offset => {
-      addMesh(worldGroup, new THREE.BoxGeometry(14.55, 0.1, 0.2), MAT.stoneTrim, 0, 0.055, -4 + offset);
-      addMesh(worldGroup, new THREE.BoxGeometry(0.2, 0.1, 14.55), MAT.stoneTrim, offset, 0.055, -4);
+    [-9.25, 9.25].forEach(offset => {
+      addMesh(worldGroup, new THREE.BoxGeometry(18.8, 0.1, 0.2), MAT.stoneTrim, 0, 0.055, -5 + offset);
+      addMesh(worldGroup, new THREE.BoxGeometry(0.2, 0.1, 18.8), MAT.stoneTrim, offset, 0.055, -5);
     });
 
     // Warm cliff backdrop
-    const cliffBase = new THREE.Mesh(new THREE.BoxGeometry(90, 5.6, 7.5), MAT.cliff);
-    cliffBase.position.set(0, 2.7, -23);
+    const cliffBase = new THREE.Mesh(new THREE.BoxGeometry(110, 5.6, 7.5), MAT.cliff);
+    cliffBase.position.set(0, 2.7, -28);
     makeShadow(cliffBase);
     worldGroup.add(cliffBase);
-    for (let rx = -34; rx <= 34; rx += 3.4) {
+    for (let rx = -42; rx <= 42; rx += 3.4) {
       const h = 1.8 + Math.abs(Math.sin(rx * 0.45)) * 2.4;
       const boulder = new THREE.Mesh(new THREE.DodecahedronGeometry(1.5 + (Math.abs(rx) % 1.0) * 0.35, 0), MAT.cliff);
-      boulder.position.set(rx, h * 0.42, -19.2 + (rx % 2) * 0.35);
+      boulder.position.set(rx, h * 0.42, -24.2 + (rx % 2) * 0.35);
       boulder.scale.set(1.05, h / 2.1, 1.0);
       boulder.rotation.set(0.2, rx, 0.1);
       makeShadow(boulder);
       worldGroup.add(boulder);
     }
-    for (let rx = -30; rx <= 30; rx += 4.5) {
-      addTree(rx + (rx % 2), -17.2, 0.9 + Math.abs(Math.sin(rx)) * 0.25, decorGroup, rx % 3 === 0);
+    for (let rx = -36; rx <= 36; rx += 4.5) {
+      addTree(rx + (rx % 2), -22.2, 0.9 + Math.abs(Math.sin(rx)) * 0.25, decorGroup, rx % 3 === 0);
     }
 
     // Three approach roads toward the keep
-    [[0, 12], [-14, 18], [14, 18]].forEach(([ox, oz]) => {
-      const mainRoad = new THREE.Mesh(new THREE.PlaneGeometry(2.2, ox === 0 ? 48 : 36), MAT.dirt);
+    [[0, 14], [-18, 22], [18, 22]].forEach(([ox, oz]) => {
+      const mainRoad = new THREE.Mesh(new THREE.PlaneGeometry(2.4, ox === 0 ? 62 : 46), MAT.dirt);
       mainRoad.rotation.x = -Math.PI / 2;
       mainRoad.position.set(ox, 0.035, oz);
       mainRoad.receiveShadow = true;
       worldGroup.add(mainRoad);
     });
-    createYBranchRoad(-14, 18, 0, 6);
-    createYBranchRoad(14, 18, 0, 6);
+    createYBranchRoad(-18, 22, 0, 8);
+    createYBranchRoad(18, 22, 0, 8);
 
-    const stream = new THREE.Mesh(new THREE.PlaneGeometry(1.6, 28), MAT.water);
+    const stream = new THREE.Mesh(new THREE.PlaneGeometry(1.6, 36), MAT.water);
     stream.rotation.x = -Math.PI / 2;
-    stream.position.set(-27.5, 0.045, 8);
+    stream.position.set(-34.5, 0.045, 10);
     worldGroup.add(stream);
 
     const treeSpots = [
-      [-26, -8], [-28, 2], [-25, 12], [-27, 22], [-24, 30],
-      [26, -9], [28, 1], [25, 13], [27, 23], [24, 31],
-      [-16, -18], [16, -18], [-8, -19], [8, -19],
-      [-30, 16], [30, 16], [-20, 36], [20, 36]
+      [-32, -10], [-35, 2], [-31, 14], [-34, 26], [-30, 38],
+      [32, -11], [35, 1], [31, 15], [34, 27], [30, 39],
+      [-20, -23], [20, -23], [-10, -24], [10, -24],
+      [-38, 18], [38, 18], [-24, 46], [24, 46]
     ];
     treeSpots.forEach(([tx, tz], i) => addTree(tx, tz, 0.95 + (i % 4) * 0.1, decorGroup, i % 2 === 0));
 
-    [[-20, 24], [19, 22], [-12, 32], [13, 31], [-5, -19], [6, -19], [-22, 8], [22, 8]].forEach(([rx, rz], i) => {
+    [[-24, 30], [23, 28], [-15, 40], [16, 39], [-6, -24], [7, -24], [-28, 10], [28, 10]].forEach(([rx, rz], i) => {
       const g = new THREE.Group();
       const rock = new THREE.Mesh(new THREE.DodecahedronGeometry(0.5 + Math.random() * 0.35, 0), MAT.cliff);
       rock.position.y = 0.32;
@@ -652,27 +668,29 @@
       g.add(rock);
       g.position.set(rx, 0, rz);
       decorGroup.add(g);
-      window.KingdomModels?.attachStatic(g, 'rock', {
-        height: 0.95 + (i % 3) * 0.25,
+      window.KingdomModels?.attachStatic(g, i % 2 === 0 ? 'rockA' : 'rockB', {
+        height: 0.75 + (i % 3) * 0.22,
         rotationY: i * 1.1,
         onLoad: mesh => makeShadow(mesh, true, true)
       });
     });
 
-    // Camp & courtyard props outside main lanes for atmosphere.
-    addPropGlb(decorGroup, 'propTarget', -5.4, -1.6, 1.5, 0.35);
-    addPropGlb(decorGroup, 'propTarget', 5.4, -1.6, 1.5, -0.35);
-    addPropGlb(decorGroup, 'propCart', -18.5, -12.5, 1.55, 0.45);
-    addPropGlb(decorGroup, 'propHay', -16.2, -14.8, 1.15, 0.2);
-    addPropGlb(decorGroup, 'propChest', 4.8, -8.8, 0.68, -0.3);
-    addPropGlb(decorGroup, 'propFirewood', -5.0, -9.2, 0.72, 0.5);
-    addPropGlb(decorGroup, 'propCampfire', 9.2, -10.8, 0.62, 0);
-    addPropGlb(decorGroup, 'propHay', 16.5, -13.2, 1.2, -0.4);
+    // KayKit Medieval camp & courtyard props outside main lanes for atmosphere.
+    addPropGlb(decorGroup, 'propTarget', -6.8, -2.2, 1.45, 0.35);
+    addPropGlb(decorGroup, 'propTarget', 6.8, -2.2, 1.45, -0.35);
+    addPropGlb(decorGroup, 'propWeaponrack', -6.6, -7.4, 1.25, 0.2);
+    addPropGlb(decorGroup, 'propTent', -23.5, -16.0, 2.2, 0.45);
+    addPropGlb(decorGroup, 'propWheelbarrow', -20.0, -18.5, 1.05, 0.3);
+    addPropGlb(decorGroup, 'propCrate', 6.0, -11.2, 0.9, -0.3);
+    addPropGlb(decorGroup, 'propBarrel', 7.1, -10.8, 0.85, 0.4);
+    addPropGlb(decorGroup, 'propLumber', -6.4, -11.8, 0.78, 0.5);
+    addPropGlb(decorGroup, 'propSack', 11.6, -13.8, 0.65, 0.2);
+    addPropGlb(decorGroup, 'propTent', 21.0, -16.8, 2.2, -0.4);
 
-    for (let i = 0; i < 40; i++) {
-      const bx = (Math.random() - 0.5) * 58;
-      const bz = -14 + Math.random() * 52;
-      if (Math.abs(bx) < 8 && bz > -10 && bz < 28) continue;
+    for (let i = 0; i < 52; i++) {
+      const bx = (Math.random() - 0.5) * 74;
+      const bz = -18 + Math.random() * 66;
+      if (Math.abs(bx) < 10 && bz > -13 && bz < 36) continue;
       const g = new THREE.Group();
       const bush = new THREE.Mesh(new THREE.SphereGeometry(0.42 + Math.random() * 0.28, 10, 8), i % 2 ? MAT.leaf : MAT.leafLight);
       bush.position.y = 0.32;
@@ -689,20 +707,13 @@
       }
       g.position.set(bx, 0, bz);
       decorGroup.add(g);
-      if (i % 2 === 0) {
-        window.KingdomModels?.attachStatic(g, 'bush', {
-          height: 0.75 + (i % 3) * 0.18,
-          rotationY: i * 0.9,
-          onLoad: mesh => makeShadow(mesh, true, false)
-        });
-      }
     }
 
-    for (let i = 0; i < 120; i++) {
-      const gx = (Math.random() - 0.5) * 54;
-      const gz = -16 + Math.random() * 52;
-      if (Math.abs(gx) < 1.4 && gz > -6 && gz < 34) continue;
-      if (Math.hypot(gx, gz + 4) < 5.5) continue;
+    for (let i = 0; i < 150; i++) {
+      const gx = (Math.random() - 0.5) * 70;
+      const gz = -20 + Math.random() * 66;
+      if (Math.abs(gx) < 1.4 && gz > -8 && gz < 44) continue;
+      if (Math.hypot(gx, gz + 5) < 6.5) continue;
       const tuft = new THREE.Mesh(new THREE.ConeGeometry(0.12 + Math.random() * 0.08, 0.35 + Math.random() * 0.25, 5), MAT.grassTuft);
       tuft.position.set(gx, 0.15, gz);
       tuft.rotation.z = (Math.random() - 0.5) * 0.3;
@@ -751,10 +762,9 @@
     g.rotation.y = (x + z) * 0.3;
     makeShadow(g);
     parent.add(g);
-    const treeVariant = Math.abs(Math.round(x + z)) % 2;
-    const treeKey = roundCanopy ? (treeVariant ? 'treeRound2' : 'treeRound1') : (treeVariant ? 'treeTall2' : 'treeTall1');
+    const treeKey = roundCanopy ? 'treeA' : 'treeB';
     window.KingdomModels?.attachStatic(g, treeKey, {
-      height: (roundCanopy ? 4.2 : 5.2) * scale,
+      height: (roundCanopy ? 4.2 : 5.0) * scale,
       onLoad: mesh => makeShadow(mesh, true, false)
     });
     return g;
@@ -905,116 +915,6 @@
   }
 
   // ==================== CHARACTER / BUILDING MESHES ====================
-  function createHeroMesh() {
-    const root = new THREE.Group();
-    const halo = new THREE.Mesh(new THREE.RingGeometry(1.04, 1.19, 48), MAT.cyanGlow);
-    halo.rotation.x = -Math.PI / 2;
-    halo.position.y = 0.055;
-    root.add(halo);
-    const haloInner = new THREE.Mesh(
-      new THREE.CircleGeometry(1.0, 40),
-      new THREE.MeshBasicMaterial({ color: 0x69dec9, transparent: true, opacity: 0.075, depthWrite: false })
-    );
-    haloInner.rotation.x = -Math.PI / 2;
-    haloInner.position.y = 0.045;
-    root.add(haloInner);
-
-    const buffRing = new THREE.Mesh(
-      new THREE.RingGeometry(1.3, 1.43, 48),
-      new THREE.MeshBasicMaterial({ color: 0xedcb78, side: THREE.DoubleSide, transparent: true, opacity: 0.82 })
-    );
-    buffRing.rotation.x = -Math.PI / 2;
-    buffRing.position.y = 0.065;
-    buffRing.visible = false;
-    root.add(buffRing);
-
-    const bodyGrp = new THREE.Group();
-    const horseBody = addMesh(bodyGrp, new THREE.CylinderGeometry(0.35, 0.4, 1.12, 14), MAT.heroHorse, 0, 0.73, 0);
-    horseBody.rotation.x = Math.PI / 2;
-    addMesh(bodyGrp, new THREE.SphereGeometry(0.36, 14, 10), MAT.heroHorse, 0, 0.75, 0.45, 1, 0.95, 1.1);
-    const neck = addMesh(bodyGrp, new THREE.CylinderGeometry(0.19, 0.28, 0.67, 10), MAT.heroHorse, 0, 1.02, 0.48);
-    neck.rotation.x = -0.35;
-    addMesh(bodyGrp, new THREE.SphereGeometry(0.25, 12, 10), MAT.heroHorse, 0, 1.29, 0.66, 0.88, 1.05, 1.08);
-    addMesh(bodyGrp, new THREE.SphereGeometry(0.16, 10, 8), MAT.heroHorseShade, 0, 1.17, 0.88, 0.88, 0.78, 1.25);
-
-    // Ears, eyes, bridle and a segmented mane make the horse readable at game scale.
-    [-0.12, 0.12].forEach(ex => {
-      const ear = addMesh(bodyGrp, new THREE.ConeGeometry(0.085, 0.3, 6), MAT.heroHorse, ex, 1.57, 0.57);
-      ear.rotation.z = ex * 0.8;
-      addMesh(bodyGrp, new THREE.SphereGeometry(0.035, 7, 5), MAT.eye, ex * 1.45, 1.34, 0.79);
-    });
-    addMesh(bodyGrp, new THREE.BoxGeometry(0.35, 0.045, 0.055), MAT.leather, 0, 1.19, 1.015);
-    addMesh(bodyGrp, new THREE.BoxGeometry(0.045, 0.38, 0.04), MAT.leather, 0, 1.37, 0.86);
-    addMesh(bodyGrp, new THREE.SphereGeometry(0.045, 7, 5), MAT.heroGold, 0, 1.49, 0.88);
-    for (let i = 0; i < 5; i++) {
-      addMesh(bodyGrp, new THREE.BoxGeometry(0.11, 0.19, 0.2), MAT.leather, 0, 1.32 - i * 0.12, 0.37 - i * 0.035);
-    }
-
-    [[-0.23, 0.32], [0.23, 0.32], [-0.23, -0.37], [0.23, -0.37]].forEach(([lx, lz], index) => {
-      const leg = addMesh(bodyGrp, new THREE.CylinderGeometry(0.065, 0.09, 0.54, 8), MAT.heroHorseShade, lx, 0.31, lz);
-      leg.rotation.x = index % 2 ? 0.12 : -0.12;
-      addMesh(bodyGrp, new THREE.CylinderGeometry(0.095, 0.105, 0.11, 8), MAT.leather, lx, 0.06, lz + (index % 2 ? 0.03 : -0.03));
-    });
-    const tail = addMesh(bodyGrp, new THREE.ConeGeometry(0.16, 0.72, 8), MAT.leather, 0, 0.58, -0.69);
-    tail.rotation.x = -0.32;
-
-    // Royal caparison, saddle and polished trim.
-    addMesh(bodyGrp, new THREE.BoxGeometry(0.77, 0.38, 0.72), MAT.cape, 0, 0.82, -0.04);
-    addMesh(bodyGrp, new THREE.BoxGeometry(0.8, 0.055, 0.75), MAT.heroGold, 0, 0.64, -0.04);
-    addMesh(bodyGrp, new THREE.BoxGeometry(0.49, 0.15, 0.54), MAT.leather, 0, 1.04, -0.03);
-    addMesh(bodyGrp, new THREE.BoxGeometry(0.52, 0.06, 0.57), MAT.heroGold, 0, 1.12, -0.03);
-    addMesh(bodyGrp, new THREE.BoxGeometry(0.42, 0.28, 0.08), MAT.heroGold, 0, 0.94, 0.53);
-
-    // Rider: boots, breastplate, pauldrons, helmet, visor and plume.
-    [-0.24, 0.24].forEach(rx => addMesh(bodyGrp, new THREE.BoxGeometry(0.12, 0.42, 0.15), MAT.leather, rx, 1.23, 0));
-    addMesh(bodyGrp, new THREE.CylinderGeometry(0.22, 0.27, 0.53, 10), MAT.heroArmor, 0, 1.48, 0);
-    addMesh(bodyGrp, new THREE.BoxGeometry(0.32, 0.3, 0.08), MAT.heroGold, 0, 1.51, 0.23);
-    [-0.27, 0.27].forEach(rx => {
-      addMesh(bodyGrp, new THREE.SphereGeometry(0.14, 9, 7), MAT.heroGold, rx, 1.64, 0);
-      addMesh(bodyGrp, new THREE.CylinderGeometry(0.07, 0.08, 0.35, 7), MAT.heroArmor, rx, 1.42, 0.08);
-    });
-    addMesh(bodyGrp, new THREE.SphereGeometry(0.18, 12, 9), MAT.heroSkin, 0, 1.85, 0.02);
-    addMesh(bodyGrp, new THREE.SphereGeometry(0.215, 12, 9, 0, Math.PI * 2, 0, Math.PI * 0.62), MAT.heroGold, 0, 1.92, 0);
-    addMesh(bodyGrp, new THREE.BoxGeometry(0.34, 0.07, 0.07), MAT.enemyDark, 0, 1.87, 0.18);
-    addMesh(bodyGrp, new THREE.BoxGeometry(0.045, 0.19, 0.06), MAT.heroGold, 0, 1.86, 0.22);
-    addMesh(bodyGrp, new THREE.ConeGeometry(0.09, 0.48, 7), MAT.cape, 0, 2.23, -0.02);
-    const cape = addMesh(bodyGrp, new THREE.PlaneGeometry(0.52, 0.72), MAT.cape, 0, 1.38, -0.27);
-    cape.rotation.x = 0.24;
-
-    const sword = addMesh(bodyGrp, new THREE.BoxGeometry(0.065, 0.75, 0.09), MAT.ivory, 0.44, 1.42, 0.1);
-    sword.rotation.z = -0.36;
-    const guard = addMesh(bodyGrp, new THREE.BoxGeometry(0.23, 0.065, 0.09), MAT.heroGold, 0.31, 1.09, 0.1);
-    guard.rotation.z = -0.36;
-    const shield = addShield(bodyGrp, MAT.heroArmor, -0.41, 1.45, 0.18, 0.72);
-    shield.rotation.z = -0.12;
-
-    makeShadow(bodyGrp);
-    root.add(bodyGrp);
-    decorateWithGlb(bodyGrp, 'hero');
-
-    const stackGrp = new THREE.Group();
-    stackGrp.position.set(0, 1.28, -0.42);
-    const stackCoins = [];
-    for (let i = 0; i < 24; i++) {
-      const coin = new THREE.Mesh(GEO.coin, GEO.coinMats);
-      coin.position.y = i * 0.11;
-      coin.visible = false;
-      coin.castShadow = true;
-      stackGrp.add(coin);
-      stackCoins.push(coin);
-    }
-    root.add(stackGrp);
-
-    const cleaveRing = new THREE.Mesh(new THREE.RingGeometry(3.0, 4.9, 48), MAT.cyanGlow);
-    cleaveRing.rotation.x = -Math.PI / 2;
-    cleaveRing.position.y = 0.28;
-    cleaveRing.visible = false;
-    root.add(cleaveRing);
-
-    worldGroup.add(root);
-    return { root, bodyGrp, buffRing, stackGrp, stackCoins, cleaveRing, halo };
-  }
-
   function createArcherMesh() {
     const root = new THREE.Group();
     const halo = new THREE.Mesh(new THREE.RingGeometry(1.04, 1.19, 48), MAT.cyanGlow);
@@ -1148,6 +1048,13 @@
     g.position.set(x, 0, z);
     makeShadow(g);
     worldGroup.add(g);
+    window.KingdomModels?.attachStatic(g, 'castle', {
+      height: 5.8,
+      onLoad: mesh => {
+        makeShadow(mesh, true, true);
+        mesh.add(shade);
+      }
+    });
     return g;
   }
 
@@ -1178,6 +1085,13 @@
     g.position.set(m.x, 0, m.z);
     makeShadow(g);
     worldGroup.add(g);
+    window.KingdomModels?.attachStatic(g, 'mine', {
+      height: 2.35,
+      onLoad: mesh => {
+        makeShadow(mesh, true, true);
+        mesh.add(oreGlow);
+      }
+    });
 
     const tg = new THREE.Group();
     const top = new THREE.Mesh(new THREE.BoxGeometry(2.25, 0.18, 1.4), MAT.wood);
@@ -1222,6 +1136,10 @@
     g.position.set(b.x, 0, b.z);
     makeShadow(g);
     worldGroup.add(g);
+    window.KingdomModels?.attachStatic(g, 'barracks', {
+      height: 3.1,
+      onLoad: mesh => makeShadow(mesh, true, true)
+    });
     return g;
   }
 
@@ -1343,6 +1261,28 @@
     g.scale.setScalar(sizeScale);
     makeShadow(g);
     worldGroup.add(g);
+    const towerKey = type === 'cannon' ? 'towerCannon' : type === 'ice' ? 'towerIce' : 'towerArrow';
+    const towerHeight = type === 'cannon' ? 3.55 : 4.25;
+    const towerTint = type === 'ice' ? '#c6f0ff' : type === 'cannon' ? '#ffe0c2' : '#ffffff';
+    window.KingdomModels?.attachStatic(g, towerKey, {
+      height: towerHeight,
+      tint: towerTint,
+      onLoad: mesh => {
+        makeShadow(mesh, true, true);
+        if (type === 'ice') {
+          const crystal = addMesh(mesh, new THREE.OctahedronGeometry(0.32 + b.ice * 0.04), MAT.iceShard, 0, towerHeight + 0.35, 0);
+          crystal.scale.set(0.85, 1.4, 0.85);
+          crystal.userData.isUiRing = true;
+        }
+        if (level >= 5) {
+          const maxHalo = new THREE.Mesh(new THREE.TorusGeometry(0.55, 0.05, 8, 28), MAT.heroGold);
+          maxHalo.rotation.x = Math.PI / 2;
+          maxHalo.position.set(0, towerHeight + 0.25, 0);
+          maxHalo.userData.isUiRing = true;
+          mesh.add(maxHalo);
+        }
+      }
+    });
     t.mesh = g;
   }
 
@@ -1491,8 +1431,38 @@
       addMesh(group, new THREE.BoxGeometry(0.42, 0.07, 0.25), MAT.heroGold, 0, 0.69, -0.25);
     }
     makeShadow(group, true, false);
+    decorateWithGlb(group, type === 'miner' ? 'miner' : 'collector');
     worldGroup.add(group);
     return group;
+  }
+
+  function makeTowerSlot(id, yard, x, z) {
+    return { id, yard, x, z, built: false, type: 'arrow', level: 1, cd: 0, hp: 0, maxHp: 220, mesh: null };
+  }
+
+  // One buildable turret on each fence side; long N/S edges get two so the perimeter stays covered.
+  function buildYardPerimeterTowers() {
+    const yards = [
+      { id: 'center', x: -9, z: -14 },
+      { id: 'left', x: -27, z: -14 },
+      { id: 'right', x: 9, z: -14 },
+      { id: 'front', x: -9, z: 4 },
+      { id: 'leftFront', x: -27, z: 4 },
+      { id: 'rightFront', x: 9, z: 4 }
+    ];
+    const w = 18, h = 18, inset = 1.75;
+    const towers = [];
+    yards.forEach(y => {
+      towers.push(
+        makeTowerSlot(`t_${y.id}_n1`, y.id, y.x + w * 0.28, y.z + inset),
+        makeTowerSlot(`t_${y.id}_n2`, y.id, y.x + w * 0.72, y.z + inset),
+        makeTowerSlot(`t_${y.id}_s1`, y.id, y.x + w * 0.28, y.z + h - inset),
+        makeTowerSlot(`t_${y.id}_s2`, y.id, y.x + w * 0.72, y.z + h - inset),
+        makeTowerSlot(`t_${y.id}_w`, y.id, y.x + inset, y.z + h * 0.5),
+        makeTowerSlot(`t_${y.id}_e`, y.id, y.x + w - inset, y.z + h * 0.5)
+      );
+    });
+    return towers;
   }
 
   // ==================== GAME LOGIC ====================
@@ -1516,50 +1486,39 @@
     state = {
       time: 0, over: false, kills: 0, totalGoldEarned: 50, bannerTimer: 0,
       hero: {
-        x: 0, z: -3.5, vx: 0, vz: 0, rotY: Math.PI,
+        x: 0, z: -5.0, vx: 0, vz: 0, rotY: Math.PI,
         speed: 9.8, gold: 50,
         cleaveCd: 0, cleaveMaxCd: 6, cleaveFlash: 0,
         hornCd: 0, hornMaxCd: 14, buffTimer: 0,
         anim: 0, lagX: 0, lagZ: 0,
         gfx: createArcherMesh()
       },
-      camera: { x: 0, z: -3.5 },
+      camera: { x: 0, z: -5.0, shake: 0, shakeDur: 0.2 },
       yards: {
-        center:     { id: 'center',     x: -7,  z: -11, w: 14, h: 14, unlocked: true },
-        left:       { id: 'left',       x: -21, z: -11, w: 14, h: 14, unlocked: false },
-        right:      { id: 'right',      x: 7,   z: -11, w: 14, h: 14, unlocked: false },
-        front:      { id: 'front',      x: -7,  z: 3,   w: 14, h: 14, unlocked: false },
-        leftFront:  { id: 'leftFront',  x: -21, z: 3,   w: 14, h: 14, unlocked: false },
-        rightFront: { id: 'rightFront', x: 7,   z: 3,   w: 14, h: 14, unlocked: false }
+        center:     { id: 'center',     x: -9,  z: -14, w: 18, h: 18, unlocked: true },
+        left:       { id: 'left',       x: -27, z: -14, w: 18, h: 18, unlocked: false },
+        right:      { id: 'right',      x: 9,   z: -14, w: 18, h: 18, unlocked: false },
+        front:      { id: 'front',      x: -9,  z: 4,   w: 18, h: 18, unlocked: false },
+        leftFront:  { id: 'leftFront',  x: -27, z: 4,   w: 18, h: 18, unlocked: false },
+        rightFront: { id: 'rightFront', x: 9,   z: 4,   w: 18, h: 18, unlocked: false }
       },
-      keep: { x: 0, z: -7.2, hp: 560, maxHp: 560 },
+      keep: { x: 0, z: -9.0, hp: 560, maxHp: 560 },
       mines: [
-        { id: 'm1', x: -11.5, z: -16.5, unlocked: true, level: 1, tableX: -7.2, tableZ: -13.8, stored: 5, maxStore: 90, timer: 0, rate: 2.6, miner: false, inFlight: 0, collectCd: 0 },
-        { id: 'm2', x: 11.5, z: -16.5, unlocked: false, level: 1, tableX: 7.2, tableZ: -13.8, stored: 0, maxStore: 100, timer: 0, rate: 2.3, miner: false, inFlight: 0, collectCd: 0 }
+        { id: 'm1', x: -14.5, z: -20.5, unlocked: true, level: 1, tableX: -9.2, tableZ: -17.5, stored: 5, maxStore: 90, timer: 0, rate: 2.6, miner: false, inFlight: 0, collectCd: 0 },
+        { id: 'm2', x: 14.5, z: -20.5, unlocked: false, level: 1, tableX: 9.2, tableZ: -17.5, stored: 0, maxStore: 100, timer: 0, rate: 2.3, miner: false, inFlight: 0, collectCd: 0 }
       ],
       barracks: [
-        { id: 'b_c', yard: 'center', x: -2.8, z: -5.0, unlocked: false, level: 1, timer: 0, interval: 4.6, mesh: null },
-        { id: 'b_l', yard: 'left',   x: -14,  z: -5.2, unlocked: false, level: 1, timer: 0, interval: 4.2, mesh: null },
-        { id: 'b_r', yard: 'right',  x: 14,   z: -5.2, unlocked: false, level: 1, timer: 0, interval: 4.2, mesh: null },
-        { id: 'b_lf', yard: 'leftFront',  x: -14, z: 8.5, unlocked: false, level: 1, timer: 0, interval: 3.8, mesh: null },
-        { id: 'b_rf', yard: 'rightFront', x: 14,  z: 8.5, unlocked: false, level: 1, timer: 0, interval: 3.8, mesh: null }
+        { id: 'b_c', yard: 'center', x: -3.4, z: -6.2, unlocked: false, level: 1, timer: 0, interval: 4.6, mesh: null },
+        { id: 'b_l', yard: 'left',   x: -18,  z: -6.4, unlocked: false, level: 1, timer: 0, interval: 4.2, mesh: null },
+        { id: 'b_r', yard: 'right',  x: 18,   z: -6.4, unlocked: false, level: 1, timer: 0, interval: 4.2, mesh: null },
+        { id: 'b_lf', yard: 'leftFront',  x: -18, z: 11.0, unlocked: false, level: 1, timer: 0, interval: 3.8, mesh: null },
+        { id: 'b_rf', yard: 'rightFront', x: 18,  z: 11.0, unlocked: false, level: 1, timer: 0, interval: 3.8, mesh: null }
       ],
-      towers: [
-        { id: 't_cl', yard: 'center', x: -7, z: 3, built: false, type: 'arrow', level: 1, cd: 0, hp: 0, maxHp: 220, mesh: null },
-        { id: 't_cr', yard: 'center', x: 7,  z: 3, built: false, type: 'arrow', level: 1, cd: 0, hp: 0, maxHp: 220, mesh: null },
-        { id: 't_ll', yard: 'left',   x: -21, z: 3, built: false, type: 'arrow', level: 1, cd: 0, hp: 0, maxHp: 220, mesh: null },
-        { id: 't_rr', yard: 'right',  x: 21,  z: 3, built: false, type: 'arrow', level: 1, cd: 0, hp: 0, maxHp: 220, mesh: null },
-        { id: 't_fl', yard: 'front',  x: -4, z: 16, built: false, type: 'arrow', level: 1, cd: 0, hp: 0, maxHp: 220, mesh: null },
-        { id: 't_fr', yard: 'front',  x: 4,  z: 16, built: false, type: 'arrow', level: 1, cd: 0, hp: 0, maxHp: 220, mesh: null },
-        { id: 't_lfl', yard: 'leftFront',  x: -18, z: 16, built: false, type: 'arrow', level: 1, cd: 0, hp: 0, maxHp: 220, mesh: null },
-        { id: 't_lfr', yard: 'leftFront',  x: -10, z: 16, built: false, type: 'arrow', level: 1, cd: 0, hp: 0, maxHp: 220, mesh: null },
-        { id: 't_rfl', yard: 'rightFront', x: 10,  z: 16, built: false, type: 'arrow', level: 1, cd: 0, hp: 0, maxHp: 220, mesh: null },
-        { id: 't_rfr', yard: 'rightFront', x: 18,  z: 16, built: false, type: 'arrow', level: 1, cd: 0, hp: 0, maxHp: 220, mesh: null }
-      ],
+      towers: buildYardPerimeterTowers(),
       workers: [], collectorsUnlocked: false,
-      pads: [], allies: [], enemies: [], projectiles: [], coins: [], flyingCoins: [], corpses: [], particles: [],
+      pads: [], allies: [], enemies: [], dyingEnemies: [], projectiles: [], coins: [], flyingCoins: [], corpses: [], particles: [], floatingTexts: [],
       walls: [], blockers: [], fences: new Map(), repairHintCd: 0, fenceWarnCd: 0, towerWarnCd: 0,
-      wave: 0, maxWaves: 10, waveState: 'prep', waveTimer: 7, spawnQueue: [], spawnTimer: 0,
+      wave: 0, maxWaves: 10, endless: false, waveState: 'prep', waveTimer: 7, wavePrepTotal: 7, spawnQueue: [], spawnTimer: 0,
       activeTowerChoice: null
     };
 
@@ -1695,7 +1654,7 @@
   // Lightweight gameplay collision: fence segments + circular buildings. No unit-vs-unit physics.
   const FENCE_GAP = 1.65;
   const FENCE_HALF = 0.14;
-  const MAP_BOUNDS = { minX: -28, maxX: 28, minZ: -18, maxZ: 36 };
+  const MAP_BOUNDS = { minX: -36, maxX: 36, minZ: -24, maxZ: 48 };
 
   function pushFenceWall(x1, z1, x2, z2, gapCenter = false, fenceId = null) {
     const dx = x2 - x1, dz = z2 - z1, len = Math.hypot(dx, dz);
@@ -2098,25 +2057,25 @@
     else if (bC.level < 3) pads.push({ id: 'p_bc_up', x: bC.x, z: bC.z + 2.2, cost: bC.level === 1 ? 65 : 120, paid: 0, icon: 'horse-up', kind: 'barracks_up', target: bC, charge: 0 });
 
     const m1 = s.mines[0];
-    if (m1.level < 3) pads.push({ id: 'p_m1_up', x: -14.5, z: -14.0, cost: m1.level === 1 ? 45 : 95, paid: 0, icon: 'mine-up', kind: 'mine_up', target: m1, charge: 0 });
-    if (!m1.miner) pads.push({ id: 'p_m1_mn', x: -11.0, z: -12.0, cost: 55, paid: 0, icon: 'worker', kind: 'hire_miner', target: m1, charge: 0 });
+    if (m1.level < 3) pads.push({ id: 'p_m1_up', x: -18.0, z: -17.8, cost: m1.level === 1 ? 45 : 95, paid: 0, icon: 'mine-up', kind: 'mine_up', target: m1, charge: 0 });
+    if (!m1.miner) pads.push({ id: 'p_m1_mn', x: -14.0, z: -15.2, cost: 55, paid: 0, icon: 'worker', kind: 'hire_miner', target: m1, charge: 0 });
 
     const m2 = s.mines[1];
-    if (!m2.unlocked) pads.push({ id: 'p_m2', x: 11.5, z: -14.0, cost: 70, paid: 0, icon: 'mine', kind: 'mine_unlock', target: m2, charge: 0 });
+    if (!m2.unlocked) pads.push({ id: 'p_m2', x: 14.5, z: -17.8, cost: 70, paid: 0, icon: 'mine', kind: 'mine_unlock', target: m2, charge: 0 });
     else {
-      if (m2.level < 3) pads.push({ id: 'p_m2_up', x: 14.5, z: -14.0, cost: m2.level === 1 ? 60 : 110, paid: 0, icon: 'mine-up', kind: 'mine_up', target: m2, charge: 0 });
-      if (!m2.miner) pads.push({ id: 'p_m2_mn', x: 11.0, z: -12.0, cost: 65, paid: 0, icon: 'worker', kind: 'hire_miner', target: m2, charge: 0 });
+      if (m2.level < 3) pads.push({ id: 'p_m2_up', x: 18.0, z: -17.8, cost: m2.level === 1 ? 60 : 110, paid: 0, icon: 'mine-up', kind: 'mine_up', target: m2, charge: 0 });
+      if (!m2.miner) pads.push({ id: 'p_m2_mn', x: 14.0, z: -15.2, cost: 65, paid: 0, icon: 'worker', kind: 'hire_miner', target: m2, charge: 0 });
     }
 
-    if (!s.collectorsUnlocked) pads.push({ id: 'p_col', x: 0, z: -12.2, cost: 85, paid: 0, icon: 'pack', kind: 'hire_collectors', charge: 0 });
+    if (!s.collectorsUnlocked) pads.push({ id: 'p_col', x: 0, z: -15.4, cost: 85, paid: 0, icon: 'pack', kind: 'hire_collectors', charge: 0 });
 
-    if (!s.yards.left.unlocked) pads.push({ id: 'p_yl', x: -9.0, z: -4.0, cost: 75, paid: 0, icon: 'land', kind: 'yard', target: s.yards.left, charge: 0 });
+    if (!s.yards.left.unlocked) pads.push({ id: 'p_yl', x: -11.5, z: -5.0, cost: 75, paid: 0, icon: 'land', kind: 'yard', target: s.yards.left, charge: 0 });
     else {
       const bL = s.barracks[1];
       if (!bL.unlocked) pads.push({ id: 'p_bl', x: bL.x, z: bL.z + 2.1, cost: 60, paid: 0, icon: 'horse', kind: 'barracks', target: bL, charge: 0 });
       else if (bL.level < 3) pads.push({ id: 'p_bl_up', x: bL.x, z: bL.z + 2.2, cost: bL.level === 1 ? 80 : 130, paid: 0, icon: 'horse-up', kind: 'barracks_up', target: bL, charge: 0 });
       if (!s.yards.leftFront.unlocked) {
-        pads.push({ id: 'p_ylf', x: -14.0, z: 4.5, cost: 110, paid: 0, icon: 'land', kind: 'yard', target: s.yards.leftFront, charge: 0 });
+        pads.push({ id: 'p_ylf', x: -18.0, z: 5.8, cost: 110, paid: 0, icon: 'land', kind: 'yard', target: s.yards.leftFront, charge: 0 });
       } else {
         const bLF = s.barracks[3];
         if (!bLF.unlocked) pads.push({ id: 'p_blf', x: bLF.x, z: bLF.z + 2.1, cost: 75, paid: 0, icon: 'horse', kind: 'barracks', target: bLF, charge: 0 });
@@ -2124,13 +2083,13 @@
       }
     }
 
-    if (!s.yards.right.unlocked) pads.push({ id: 'p_yr', x: 9.0, z: -4.0, cost: 75, paid: 0, icon: 'land', kind: 'yard', target: s.yards.right, charge: 0 });
+    if (!s.yards.right.unlocked) pads.push({ id: 'p_yr', x: 11.5, z: -5.0, cost: 75, paid: 0, icon: 'land', kind: 'yard', target: s.yards.right, charge: 0 });
     else {
       const bR = s.barracks[2];
       if (!bR.unlocked) pads.push({ id: 'p_br', x: bR.x, z: bR.z + 2.1, cost: 60, paid: 0, icon: 'horse', kind: 'barracks', target: bR, charge: 0 });
       else if (bR.level < 3) pads.push({ id: 'p_br_up', x: bR.x, z: bR.z + 2.2, cost: bR.level === 1 ? 80 : 130, paid: 0, icon: 'horse-up', kind: 'barracks_up', target: bR, charge: 0 });
       if (!s.yards.rightFront.unlocked) {
-        pads.push({ id: 'p_yrf', x: 14.0, z: 4.5, cost: 110, paid: 0, icon: 'land', kind: 'yard', target: s.yards.rightFront, charge: 0 });
+        pads.push({ id: 'p_yrf', x: 18.0, z: 5.8, cost: 110, paid: 0, icon: 'land', kind: 'yard', target: s.yards.rightFront, charge: 0 });
       } else {
         const bRF = s.barracks[4];
         if (!bRF.unlocked) pads.push({ id: 'p_brf', x: bRF.x, z: bRF.z + 2.1, cost: 75, paid: 0, icon: 'horse', kind: 'barracks', target: bRF, charge: 0 });
@@ -2138,7 +2097,7 @@
       }
     }
 
-    if (!s.yards.front.unlocked) pads.push({ id: 'p_yf', x: 0, z: 5.0, cost: 95, paid: 0, icon: 'shield', kind: 'yard', target: s.yards.front, charge: 0 });
+    if (!s.yards.front.unlocked) pads.push({ id: 'p_yf', x: 0, z: 6.4, cost: 95, paid: 0, icon: 'shield', kind: 'yard', target: s.yards.front, charge: 0 });
 
     s.towers.forEach(t => {
       if (!s.yards[t.yard].unlocked) return;
@@ -2224,6 +2183,15 @@
     Object.keys(keys).forEach(code => { keys[code] = false; });
     resetJoystick();
   });
+
+  // Mouse wheel / trackpad: zoom camera in and out.
+  webglWrap.addEventListener('wheel', e => {
+    e.preventDefault();
+    const unit = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? viewH : 1;
+    const delta = (e.deltaY * unit) / 420;
+    const boost = e.ctrlKey ? 1.7 : 1;
+    camZoom = Math.max(CAM_ZOOM_MIN, Math.min(CAM_ZOOM_MAX, camZoom + delta * 0.55 * boost));
+  }, { passive: false });
 
   skCleave.onclick = () => triggerCleave();
   skHorn.onclick = () => triggerHorn();
@@ -2317,7 +2285,7 @@
   }
 
   // ==================== COMBAT & SPAWNING ====================
-  const LANE_BASE_X = { left: -14, center: 0, right: 14 };
+  const LANE_BASE_X = { left: -18, center: 0, right: 18 };
 
   function pickSpawnLane(kind) {
     if (kind === 'boss' || kind === 'warlord') return 'center';
@@ -2333,13 +2301,25 @@
   }
 
   function waveBossPlan(w, maxWaves) {
-    if (w >= maxWaves) {
+    if (w === maxWaves) {
       return [
         { kind: 'boss', lane: 'left' },
         { kind: 'boss', lane: 'center' },
         { kind: 'boss', lane: 'right' },
         { kind: 'warlord', lane: 'center' }
       ];
+    }
+    if (w > maxWaves) {
+      const extra = w - maxWaves;
+      const plan = [
+        { kind: 'boss', lane: 'left' },
+        { kind: 'boss', lane: 'center' },
+        { kind: 'boss', lane: 'right' }
+      ];
+      if (extra % 2 === 1) plan.push({ kind: 'warlord', lane: 'center' });
+      if (extra >= 2) plan.push({ kind: 'warlord', lane: extra % 2 ? 'left' : 'right' });
+      if (extra >= 4) plan.push({ kind: 'warlord', lane: 'left' }, { kind: 'warlord', lane: 'right' });
+      return plan;
     }
     switch (w) {
       case 3: return [{ kind: 'warlord', lane: 'center' }];
@@ -2390,7 +2370,8 @@
 
     const hasBigBoss = bossPlan.some(b => b.kind === 'boss');
     const hasWarlord = bossPlan.some(b => b.kind === 'warlord');
-    if (w >= state.maxWaves) showBanner(`最终波：三路大 Boss 齐攻，全军死守！`, 3.2);
+    if (state.endless && w > state.maxWaves) showBanner(`无尽挑战第 ${w} 波：敌军更强，继续死守！`, 2.8);
+    else if (w === state.maxWaves) showBanner(`最终波：三路大 Boss 齐攻，全军死守！`, 3.2);
     else if (hasBigBoss) showBanner(`第 ${w} 波：大型 Boss 降临，带领军团强攻！`, 3.0);
     else if (hasWarlord) showBanner(`第 ${w} 波：统领 Boss 率方阵来袭`, 2.8);
     else if (w === 2) showBanner('侧翼门户开启，注意左右增援', 2.4);
@@ -2444,7 +2425,7 @@
     const laneBaseX = LANE_BASE_X[laneKey];
     // Front rank (row 0) closest to portals (z larger); neat 3-wide ranks spaced 1.4 units apart.
     const rallyX = laneBaseX + col * 1.4;
-    const rallyZ = 12.0 - row * 1.4;
+    const rallyZ = 15.5 - row * 1.4;
 
     state.allies.push({
       barracksId: b.id, slotIndex: slot, canPassGate: true,
@@ -2456,13 +2437,29 @@
     });
   }
 
+  function spawnFallenCorpse(mesh, x, z, isAlly = false) {
+    if (!mesh) return;
+    // Restore base material before death animation so corpses do not stay frozen white/ice.
+    mesh.traverse(c => {
+      if (c.isMesh && c.userData.baseMaterial) c.material = c.userData.baseMaterial;
+    });
+    if (mesh.userData.aura) mesh.userData.aura.visible = false;
+    const dur = window.KingdomModels?.die?.(mesh) || 0;
+    if (dur > 0) {
+      state.corpses.push({ x, z, life: Math.max(1.2, dur + 0.6), maxLife: Math.max(1.2, dur + 0.6), smokeT: 0.25, mesh, animated: true, isAlly });
+    } else {
+      window.KingdomModels?.retire(mesh);
+      window.KingdomModels?.disposeGeometries?.(mesh);
+      worldGroup.remove(mesh);
+      spawnDust3D(x, z, 6);
+    }
+  }
+
   function damageEnemy(en, dmg) {
     en.hp -= dmg; en.flash = 0.12;
     if (en.hp <= 0 && !en.dead) {
       en.dead = true; state.kills++;
-      window.KingdomModels?.retire(en.mesh);
-      window.KingdomModels?.disposeGeometries?.(en.mesh);
-      worldGroup.remove(en.mesh);
+      spawnFallenCorpse(en.mesh, en.x, en.z, false);
       SFX.kill();
       // Drop physical 1-gold coins that scatter on the ground for the player to pick up one by one.
       const cnt = Math.max(1, Math.min(40, Math.round(en.reward)));
@@ -2579,12 +2576,20 @@
     h.gfx.stackGrp.rotation.z = -0.08 - h.lagX * swayMul;
     h.gfx.stackGrp.rotation.x = h.lagZ * swayMul;
 
-    // Lush isometric-ish camera — show sky + courtyard depth
+    // Lush isometric-ish camera — wider desktop aspect pulls back; wheel zoom scales distance.
     state.camera.x += (h.x - state.camera.x) * Math.min(1, dt * 6.5);
     state.camera.z += (h.z - state.camera.z) * Math.min(1, dt * 6.5);
-    camera.position.set(state.camera.x + 1.2, 17.2, state.camera.z + 18.8);
-    camera.lookAt(state.camera.x, 1.1, state.camera.z - 1.8);
-    dirLight.position.set(state.camera.x + 14, 28, state.camera.z + 8);
+    camZoomSmooth += (camZoom - camZoomSmooth) * Math.min(1, dt * 12);
+    const aspect = viewW / Math.max(1, viewH);
+    const wide = aspect >= 1.15;
+    const ultra = aspect >= 1.45;
+    const z = camZoomSmooth;
+    const camY = (ultra ? 28.5 : wide ? 26.2 : 20.5) * z;
+    const camBack = (ultra ? 31.5 : wide ? 29.0 : 22.5) * z;
+    const camSide = wide ? 0.2 : 1.4;
+    camera.position.set(state.camera.x + camSide, camY, state.camera.z + camBack);
+    camera.lookAt(state.camera.x, 1.1, state.camera.z - (wide ? 0.8 : 2.2));
+    dirLight.position.set(state.camera.x + (wide ? 20 : 14), 30, state.camera.z + 10);
     dirLight.target.position.set(state.camera.x, 0, state.camera.z);
 
     // The archer holds a defensive lane and fires at the nearest visible threat.
@@ -2639,17 +2644,17 @@
 
       // Pickup from table: one coin peeled off at a time, flying to hero and counting on arrival.
       m.collectCd = Math.max(0, (m.collectCd || 0) - dt);
-      if (m.stored > 0 && m.collectCd <= 0 && Math.hypot(h.x - m.tableX, h.z - m.tableZ) < 2.5) {
-        m.collectCd = 0.13;
+      if (m.stored > 0 && m.collectCd <= 0 && Math.hypot(h.x - m.tableX, h.z - m.tableZ) < 2.8) {
+        m.collectCd = 0.045;
         m.stored -= 1;
         const stackH = 1.0 + Math.floor(m.stored / 9) * 0.095;
         spawnFlyingCoin3D(m.tableX, stackH, m.tableZ, h.x, 1.35, h.z, true, () => {
           awardOneGold(1, 'table');
-        }, 0.24);
+        }, 0.12);
       }
     });
 
-    // Ground loot: tighter magnet radius so hero walks close, coins queue and enter one by one.
+    // Ground loot: magnet in nearby coins, then peel them into the hero quickly.
     h.coinPickupCd = Math.max(0, (h.coinPickupCd || 0) - dt);
     for (let i = state.coins.length - 1; i >= 0; i--) {
       const c = state.coins[i];
@@ -2664,25 +2669,26 @@
       c.mesh.rotation.y += dt * 2.6;
       c.mesh.rotation.x = 0.5 + Math.sin(state.time * 2.5 + i) * 0.12;
       const d = Math.hypot(h.x - c.x, h.z - c.z);
-      if (d < 2.3 && d > 0.01) {
-        const pull = 4.8 * dt;
+      if (d < 3.0 && d > 0.01) {
+        const pull = 10.5 * dt;
         c.x += ((h.x - c.x) / d) * Math.min(d, pull);
         c.z += ((h.z - c.z) / d) * Math.min(d, pull);
       }
-      if (d < 0.85 && h.coinPickupCd <= 0) {
-        h.coinPickupCd = 0.08; // strictly one coin per 0.08s -> sequential pickup chain
+      if (d < 1.15 && h.coinPickupCd <= 0) {
+        h.coinPickupCd = 0.03; // quick sequential pickup chain
         const cx = c.x, cz = c.z, val = c.val;
         worldGroup.remove(c.mesh);
         state.coins.splice(i, 1);
         spawnFlyingCoin3D(cx, 0.45, cz, h.x, 1.35, h.z, true, () => {
           awardOneGold(val, 'ground');
-        }, 0.18);
+        }, 0.1);
         continue;
       }
       c.mesh.position.set(c.x, 0.28 + c.pop * 0.35, c.z);
     }
 
     state.workers.forEach(w => {
+      const prevX = w.x, prevZ = w.z;
       if (w.type === 'miner') {
         const m = state.mines.find(mm => mm.id === w.mineId);
         const ph = Math.sin(state.time * 2.5);
@@ -2693,22 +2699,25 @@
           let tc = null, bd = 999;
           state.coins.forEach(c => { const d = Math.hypot(c.x - w.x, c.z - w.z); if (d < bd) { bd = d; tc = c; } });
           if (tc) {
-            moveTowardsXZ(w, tc.x, tc.z, 5.8, dt);
+            moveTowardsXZ(w, tc.x, tc.z, 5.8, dt, w.mesh);
             if (bd < 0.8) { w.gold += tc.val; worldGroup.remove(tc.mesh); state.coins.splice(state.coins.indexOf(tc), 1); }
           } else {
             let bt = null, ms = 5;
             state.mines.forEach(m => { if (m.unlocked && m.stored > ms) { ms = m.stored; bt = m; } });
             if (bt) {
-              moveTowardsXZ(w, bt.tableX, bt.tableZ, 5.8, dt);
+              moveTowardsXZ(w, bt.tableX, bt.tableZ, 5.8, dt, w.mesh);
               if (Math.hypot(bt.tableX - w.x, bt.tableZ - w.z) < 1.1) {
                 const tk = Math.min(bt.stored, 25 - w.gold); bt.stored -= tk; w.gold += tk;
               }
             } else if (w.gold > 0) deliverToHero3D(w, dt);
-            else moveTowardsXZ(w, w.offset, -10.5, 4.0, dt);
+            else moveTowardsXZ(w, w.offset, -13.2, 4.0, dt, w.mesh);
           }
         } else deliverToHero3D(w, dt);
       }
+      const moved = Math.hypot(w.x - prevX, w.z - prevZ);
+      if (moved > 1e-4) w.mesh.rotation.y = Math.atan2(w.x - prevX, w.z - prevZ);
       w.mesh.position.set(w.x, 0, w.z);
+      window.KingdomModels?.update(w.mesh, dt, moved > 0.001);
     });
 
     let onBranchPad = false;
@@ -2799,11 +2808,12 @@
           state.spawnTimer = 0.45;
         }
       } else if (state.enemies.length === 0) {
-        if (state.wave >= state.maxWaves) endGame(true);
+        if (state.wave >= state.maxWaves && !state.endless) endGame(true);
         else {
           state.waveState = 'prep'; state.waveTimer = 8;
           SFX.waveClear();
-          showBanner(`第 ${state.wave} 波已击退，整备领地（靠近受损塔/围栏自动修理）`, 2.6);
+          const waveLabel = state.endless ? `无尽第 ${state.wave} 波` : `第 ${state.wave} 波`;
+          showBanner(`${waveLabel}已击退，整备领地（靠近受损塔/围栏自动修理）`, 2.6);
         }
       }
     }
@@ -2833,7 +2843,7 @@
       const cdMax = baseCd * Math.max(0.42, 1 - (b.arrow || 0) * 0.1);
       t.cd -= dt * (h.buffTimer > 0 ? 1.4 : 1);
       if (t.cd <= 0) {
-        const range = (primary === 'cannon' ? 9.6 : 9.3) + (t.level - 1) * 0.6;
+        const range = (primary === 'cannon' ? 11.4 : 11.0) + (t.level - 1) * 0.7;
         // Pick up to `shots` distinct targets in range so multi-shot hits multiple enemies in a crowd.
         const shots = 1 + (b.arrow >= 2 ? 1 : 0) + (b.arrow >= 4 ? 1 : 0);
         const candidates = [];
@@ -2967,13 +2977,7 @@
       a.mesh.position.set(a.x, 0, a.z);
       window.KingdomModels?.update(a.mesh, dt, Math.hypot(a.x - prevX, a.z - prevZ) > 0.001);
       if (a.hp <= 0) {
-        window.KingdomModels?.retire(a.mesh);
-        window.KingdomModels?.disposeGeometries?.(a.mesh);
-        worldGroup.remove(a.mesh);
-        const cm = new THREE.Mesh(GEO.corpseBox, MAT.corpse);
-        cm.position.set(a.x, 0.1, a.z); cm.rotation.y = Math.random();
-        worldGroup.add(cm);
-        state.corpses.push({ x: a.x, z: a.z, life: 4.5, smokeT: 0, mesh: cm });
+        spawnFallenCorpse(a.mesh, a.x, a.z, true);
         state.allies.splice(i, 1);
       }
     }
@@ -3084,14 +3088,26 @@
     for (let i = state.corpses.length - 1; i >= 0; i--) {
       const cp = state.corpses[i];
       cp.life -= dt; cp.smokeT -= dt;
-      if (cp.smokeT <= 0 && cp.life > 0.6) {
-        cp.smokeT = 0.32;
+      if (cp.animated && cp.mesh) {
+        window.KingdomModels?.update(cp.mesh, dt, false);
+        if (cp.life < 0.55) {
+          const t = Math.max(0, cp.life / 0.55);
+          cp.mesh.position.y = -(1 - t) * 0.65;
+        }
+      }
+      if (cp.smokeT <= 0 && cp.life > 0.35) {
+        cp.smokeT = 0.28;
         const sm = new THREE.Mesh(GEO.sphere1, MAT.smoke);
         sm.scale.setScalar(0.32); sm.position.set(cp.x, 0.25, cp.z);
         worldGroup.add(sm);
         state.particles.push({ x: cp.x, y: 0.25, z: cp.z, vx: (Math.random() - 0.5) * 0.4, vy: 1.2, vz: 0, life: 0.65, maxLife: 0.65, mesh: sm });
       }
-      if (cp.life <= 0) { worldGroup.remove(cp.mesh); state.corpses.splice(i, 1); }
+      if (cp.life <= 0) {
+        window.KingdomModels?.retire(cp.mesh);
+        window.KingdomModels?.disposeGeometries?.(cp.mesh);
+        worldGroup.remove(cp.mesh);
+        state.corpses.splice(i, 1);
+      }
     }
 
     for (let i = state.particles.length - 1; i >= 0; i--) {
@@ -3283,17 +3299,17 @@
       state.collectorsUnlocked = true;
       [-1.5, 1.5].forEach(off => {
         const cm = createWorkerMesh('collector');
-        cm.position.set(off, 0, -10.5);
-        state.workers.push({ type: 'collector', canPassGate: true, x: off, z: -10.5, gold: 0, offset: off, mesh: cm });
+        cm.position.set(off, 0, -13.2);
+        state.workers.push({ type: 'collector', canPassGate: true, x: off, z: -13.2, gold: 0, offset: off, mesh: cm });
       });
       showBanner('拾金小队已出动', 2.2);
     } else if (p.kind === 'yard') {
       p.target.unlocked = true;
-      if (p.target.id === 'left') createYBranchRoad(-14, -4, 0, 1.2);
-      if (p.target.id === 'right') createYBranchRoad(14, -4, 0, 1.2);
-      if (p.target.id === 'front') createYBranchRoad(0, 12, 0, 4);
-      if (p.target.id === 'leftFront') createYBranchRoad(-14, 10, -4, 10);
-      if (p.target.id === 'rightFront') createYBranchRoad(14, 10, 4, 10);
+      if (p.target.id === 'left') createYBranchRoad(-18, -5, 0, 1.5);
+      if (p.target.id === 'right') createYBranchRoad(18, -5, 0, 1.5);
+      if (p.target.id === 'front') createYBranchRoad(0, 15, 0, 5);
+      if (p.target.id === 'leftFront') createYBranchRoad(-18, 13, -5, 13);
+      if (p.target.id === 'rightFront') createYBranchRoad(18, 13, 5, 13);
       syncCourtyardFences();
     } else if (p.kind === 'tower_build') {
       p.target.built = true; p.target.type = 'arrow'; p.target.level = 1;
@@ -3324,25 +3340,53 @@
     rebuildPads();
   }
 
+  function continueEndless() {
+    if (!state || !state.over || !state.endlessOffer) return;
+    state.over = false;
+    state.endless = true;
+    state.endlessOffer = false;
+    modal.classList.remove('show');
+    document.getElementById('modal-continue').hidden = true;
+    state.waveState = 'prep';
+    state.waveTimer = 8;
+    SFX.waveClear();
+    showBanner('无尽挑战开启：击退后可继续坚守更深波次', 2.8);
+    updateHUD();
+  }
+
   function endGame(win) {
     state.over = true; closeTowerChoice();
     if (win) SFX.victory(); else SFX.defeat();
-    modalTitle.textContent = win ? '金甲王国大获全胜' : '主城陷落';
+    const canContinue = win && !state.endless && state.wave >= state.maxWaves;
+    state.endlessOffer = canContinue;
+    modalTitle.textContent = win
+      ? (canContinue ? '金甲王国大获全胜' : '防线仍未失守')
+      : '主城陷落';
     modalTitle.style.color = win ? '#edcb78' : '#f08a7f';
     modalCrest.innerHTML = iconSvg(win ? 'crown' : 'shield');
     const yards = Object.values(state.yards).filter(y => y.unlocked).length;
+    const waveStat = state.endless || state.wave > state.maxWaves
+      ? `${state.wave} 波`
+      : `${state.wave} / ${state.maxWaves}`;
     modalStats.innerHTML = `
-      <div><span>坚持波次</span><b>${state.wave} / ${state.maxWaves}</b></div>
+      <div><span>坚持波次</span><b>${waveStat}</b></div>
       <div><span>已开拓领地</span><b>${yards} 块</b></div>
       <div><span>击杀敌军</span><b>${state.kills}</b></div>
       <div><span>累计金币</span><b>${state.totalGoldEarned}</b></div>`;
+    const continueBtn = document.getElementById('modal-continue');
+    continueBtn.hidden = !canContinue;
+    const restartBtn = document.getElementById('modal-restart');
+    restartBtn.textContent = canContinue ? '凯旋收兵' : '再守一次王国';
+    restartBtn.classList.toggle('modal-btn-secondary', canContinue);
     modal.classList.add('show');
-    document.getElementById('modal-restart').focus();
+    (canContinue ? continueBtn : restartBtn).focus();
   }
 
   function updateHUD() {
     uiGold.textContent = state.hero.gold;
-    uiWave.textContent = `第 ${Math.max(1, state.wave)} / ${state.maxWaves} 波`;
+    uiWave.textContent = state.endless || state.wave > state.maxWaves
+      ? `第 ${Math.max(1, state.wave)} 波 · 无尽`
+      : `第 ${Math.max(1, state.wave)} / ${state.maxWaves} 波`;
     if (state.waveState === 'prep') {
       uiWaveTip.textContent = `${Math.ceil(state.waveTimer)}s 后进攻`;
       uiWaveFill.style.width = `${((8 - state.waveTimer) / 8) * 100}%`;
@@ -3444,8 +3488,8 @@
     const mw = miniCanvas.width / 2, mh = miniCanvas.height / 2;
     mctx.setTransform(2, 0, 0, 2, 0, 0);
     mctx.clearRect(0, 0, mw, mh);
-    const mx = x => ((x + 30) / 60) * mw;
-    const mz = z => ((z + 20) / 60) * mh;
+    const mx = x => ((x + 40) / 80) * mw;
+    const mz = z => ((z + 26) / 78) * mh;
 
     mctx.fillStyle = '#294b3d';
     mctx.fillRect(0, 0, mw, mh);
@@ -3458,9 +3502,9 @@
       mctx.beginPath(); mctx.moveTo(0, gy); mctx.lineTo(mw, gy); mctx.stroke();
     }
     mctx.fillStyle = '#9b8c65';
-    mctx.fillRect(mx(-1.2), mz(-11), mx(1.2) - mx(-1.2), mz(34) - mz(-11));
-    [[-14, 18], [14, 18]].forEach(([rx, rz]) => {
-      mctx.fillRect(mx(rx - 0.9), mz(rz - 8), mx(rx + 0.9) - mx(rx - 0.9), mz(rz + 10) - mz(rz - 8));
+    mctx.fillRect(mx(-1.2), mz(-14), mx(1.2) - mx(-1.2), mz(44) - mz(-14));
+    [[-18, 22], [18, 22]].forEach(([rx, rz]) => {
+      mctx.fillRect(mx(rx - 0.9), mz(rz - 10), mx(rx + 0.9) - mx(rx - 0.9), mz(rz + 12) - mz(rz - 10));
     });
     // Invasion portals
     mctx.fillStyle = '#c45b5b';
@@ -3506,8 +3550,13 @@
     const dpr = Math.min(2, window.devicePixelRatio || 1);
     renderer.setPixelRatio(dpr);
     renderer.setSize(viewW, viewH);
-    camera.aspect = viewW / viewH;
+    const aspect = viewW / Math.max(1, viewH);
+    camera.aspect = aspect;
+    // Broader FOV on landscape so left/right yards stay in frame.
+    camera.fov = aspect >= 1.45 ? 54 : aspect >= 1.15 ? 50 : aspect >= 0.85 ? 40 : 36;
     camera.updateProjectionMatrix();
+    scene.fog.near = aspect >= 1.15 ? 58 : 48;
+    scene.fog.far = aspect >= 1.15 ? 120 : 96;
 
     hudCanvas.width = Math.floor(viewW * dpr);
     hudCanvas.height = Math.floor(viewH * dpr);

@@ -33,10 +33,15 @@
         </div>
         <div class="wave-box">
           <div class="wave-head">
-            <span id="ui-wave">第 1 / 8 波</span>
+            <span id="ui-wave">第 1 / 10 波</span>
             <span id="ui-wave-tip">准备中</span>
           </div>
           <div class="wave-track" aria-hidden="true"><div class="wave-fill" id="ui-wave-fill"></div></div>
+          <button class="wave-skip-btn" id="btn-next-wave" type="button" aria-label="提前开波，快捷键 N" title="立即开波（快捷键 N）">
+            <span class="skip-ico" data-icon="fastForward"></span>
+            <span>提前开波</span>
+            <span class="skip-bonus" id="ui-skip-bonus">+0</span>
+          </button>
         </div>
       </div>
       <div id="minimap-wrap">
@@ -62,14 +67,17 @@
       </button>
     </div>
 
-    <div class="hint-chip"><span class="desktop-hint">移动瞄准 · 自动射击 · Space 齐射 · E 鼓舞</span><span class="mobile-hint">按住地面移动瞄准 · 自动射击</span></div>
+    <div class="hint-chip"><span class="desktop-hint">移动瞄准 · 滚轮调视野 · Space 齐射 · E 鼓舞</span><span class="mobile-hint">按住地面移动瞄准 · 自动射击</span></div>
 
     <div id="modal" role="dialog" aria-modal="true" aria-labelledby="modal-title">
       <div class="modal-card">
         <div class="modal-crest" data-icon="crown"></div>
         <h2 class="modal-title" id="modal-title">防线胜利！</h2>
         <div class="modal-stats" id="modal-stats"></div>
-        <button class="modal-btn" id="modal-restart" type="button">再守一次王国</button>
+        <div class="modal-actions">
+          <button class="modal-btn" id="modal-continue" type="button" hidden>继续挑战</button>
+          <button class="modal-btn modal-btn-secondary" id="modal-restart" type="button">再守一次王国</button>
+        </div>
       </div>
     </div>
   </main>

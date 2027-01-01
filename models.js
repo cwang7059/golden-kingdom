@@ -1,27 +1,38 @@
 // Local KayKit GLB loading, skinned cloning and shared toon-material conversion.
 (() => {
   const MODELS = {
+    // KayKit Adventurers & Skeletons (animated characters)
     knight: { url: './assets/models/knight/Knight.glb' },
     barbarian: { url: './assets/models/barbarian/Barbarian.glb' },
     rogue: { url: './assets/models/rogue/Rogue_Hooded.glb' },
+    rogueScout: { url: './assets/models/rogue/Rogue.glb' },
     skeleton: { url: './assets/models/skeleton/Skeleton_Warrior.glb' },
+    skeletonMinion: { url: './assets/models/skeleton/Skeleton_Minion.glb' },
+    skeletonMage: { url: './assets/models/skeleton/Skeleton_Mage.glb' },
+    // Mounted archer & cavalry mount
     archerRider: { url: './assets/models/archer/rider.glb' },
     archerHorse: { url: './assets/models/archer/horse.glb' },
     archerBow: { url: './assets/models/archer/bow.glb' },
     archerArrow: { url: './assets/models/archer/arrow.glb' },
-    wolf: { url: './assets/models/wolf/wolf.glb' },
-    bush: { url: './assets/models/env/bush.glb' },
-    rock: { url: './assets/models/env/rock.glb' },
-    treeRound1: { url: './assets/models/env/karaagac_1.glb' },
-    treeRound2: { url: './assets/models/env/karaagac_2.glb' },
-    treeTall1: { url: './assets/models/env/kavak_1.glb' },
-    treeTall2: { url: './assets/models/env/kavak_2.glb' },
-    propTarget: { url: './assets/models/props/target.glb' },
-    propCart: { url: './assets/models/props/araba.glb' },
-    propHay: { url: './assets/models/props/saman_yigini.glb' },
-    propChest: { url: './assets/models/props/kamp-sandik.glb' },
-    propFirewood: { url: './assets/models/props/kamp-odun-yigini.glb' },
-    propCampfire: { url: './assets/models/props/kamp-ocak.glb' }
+    // KayKit Medieval Hexagon Pack (buildings, nature & props)
+    castle: { url: './assets/models/kaykit/building_castle_blue.gltf' },
+    barracks: { url: './assets/models/kaykit/building_barracks_blue.gltf' },
+    mine: { url: './assets/models/kaykit/building_mine_blue.gltf' },
+    towerArrow: { url: './assets/models/kaykit/building_tower_A_blue.gltf' },
+    towerIce: { url: './assets/models/kaykit/building_tower_B_blue.gltf' },
+    towerCannon: { url: './assets/models/kaykit/building_tower_catapult_blue.gltf' },
+    treeA: { url: './assets/models/kaykit/tree_single_A.gltf' },
+    treeB: { url: './assets/models/kaykit/tree_single_B.gltf' },
+    rockA: { url: './assets/models/kaykit/rock_single_A.gltf' },
+    rockB: { url: './assets/models/kaykit/rock_single_B.gltf' },
+    propTarget: { url: './assets/models/kaykit/target.gltf' },
+    propBarrel: { url: './assets/models/kaykit/barrel.gltf' },
+    propCrate: { url: './assets/models/kaykit/crate_A_big.gltf' },
+    propTent: { url: './assets/models/kaykit/tent.gltf' },
+    propWheelbarrow: { url: './assets/models/kaykit/wheelbarrow.gltf' },
+    propWeaponrack: { url: './assets/models/kaykit/weaponrack.gltf' },
+    propLumber: { url: './assets/models/kaykit/resource_lumber.gltf' },
+    propSack: { url: './assets/models/kaykit/sack.gltf' }
   };
 
   let gradientMap = null;
@@ -285,6 +296,72 @@
     });
   }
 
+  function attachMountedKnight(target, options = {}) {
+    if (!target) return Promise.resolve(false);
+    return Promise.all([
+      loadSource('archerHorse'),
+      loadSource('knight')
+    ]).then(([horseSrc, knightSrc]) => {
+      if (target.userData.retired) return false;
+      disposeUnitGeometries(target);
+
+      const horse = cloneSkinned(horseSrc.scene);
+      const knight = cloneSkinned(knightSrc.scene);
+      const horseTint = options.horseTint || '#d6e4f0';
+      const knightTint = options.tint || '#9ec8ef';
+      convertMaterials(horse, 'archerHorse', horseTint, 0.3);
+      convertMaterials(knight, 'knight', knightTint, 0.45);
+
+      // Normalize knight height relative to horse before mounting on saddle.
+      const kBounds = new THREE.Box3().setFromObject(knight);
+      const kSize = kBounds.getSize(new THREE.Vector3());
+      const kScale = 1.08 / Math.max(0.001, kSize.y);
+      knight.scale.setScalar(kScale);
+
+      const saddle = horse.getObjectByName('eyer');
+      if (saddle) {
+        knight.position.set(0, -0.08, -0.04);
+        saddle.add(knight);
+      } else {
+        knight.position.set(0, 1.15, 0);
+        horse.add(knight);
+      }
+
+      const horseRig = { mixer: new THREE.AnimationMixer(horse), clips: horseSrc.animations, current: null, currentName: '', lock: 0 };
+      const knightRig = { mixer: new THREE.AnimationMixer(knight), clips: knightSrc.animations, current: null, currentName: '', lock: 0 };
+
+      playOnRig(horseRig, 'durus', { fade: 0, fallback: 'durus' });
+      playOnRig(knightRig, 'Idle', { fade: 0, fallback: 'Idle' });
+      horseRig.mixer.update(0);
+      knightRig.mixer.update(0);
+      horse.updateMatrixWorld(true);
+
+      const bounds = new THREE.Box3().setFromObject(horse);
+      const size = bounds.getSize(new THREE.Vector3());
+      const center = bounds.getCenter(new THREE.Vector3());
+      const scale = (options.height || 1.95) / Math.max(0.001, size.y);
+      horse.scale.setScalar(scale);
+      horse.position.set(-center.x * scale, -bounds.min.y * scale, -center.z * scale);
+
+      const content = new THREE.Group();
+      content.name = 'glb_mounted_knight';
+      content.add(horse);
+
+      target.clear();
+      target.add(content);
+      target.userData.mountedKnightRig = { content, horseRig, knightRig };
+      target.userData.modelKey = 'mountedKnight';
+      target.traverse(node => {
+        if (node.isMesh) node.userData.baseMaterial = node.material;
+      });
+      if (options.onLoad) options.onLoad(target);
+      return true;
+    }).catch(error => {
+      console.warn('[models] 骑兵模型加载失败，回退为步行骑士。', error);
+      return attach(target, 'knight', options);
+    });
+  }
+
   let arrowTemplate = null;
   function getArrowMesh(scale = 1.6) {
     if (arrowTemplate) {
@@ -320,6 +397,19 @@
       }
       return;
     }
+    const mkrig = target?.userData?.mountedKnightRig;
+    if (mkrig) {
+      mkrig.horseRig.mixer.update(dt);
+      mkrig.knightRig.mixer.update(dt);
+      if (mkrig.dead) return;
+      playOnRig(mkrig.horseRig, moving ? 'dortnal' : 'durus', { fade: 0.16, fallback: 'durus' });
+      if (mkrig.knightRig.lock > 0) {
+        mkrig.knightRig.lock -= dt;
+      } else {
+        playOnRig(mkrig.knightRig, 'Idle', { fade: 0.16, fallback: 'Idle' });
+      }
+      return;
+    }
     const rig = target?.userData?.glbRig;
     if (!rig) return;
     rig.mixer.update(dt);
@@ -341,7 +431,37 @@
       }
       return;
     }
+    const mkrig = target?.userData?.mountedKnightRig;
+    if (mkrig) {
+      mkrig.knightRig.currentName = '';
+      playOnRig(mkrig.knightRig, name, { once: true, fade: 0.08, lock: 0.55, fallback: 'Idle' });
+      return;
+    }
     play(target, name, { once: true, fade: 0.08 });
+  }
+
+  function die(target) {
+    const mkrig = target?.userData?.mountedKnightRig;
+    if (mkrig) {
+      mkrig.dead = true;
+      playOnRig(mkrig.horseRig, 'durus', { fade: 0.1, fallback: 'durus' });
+      const names = ['Death_A', 'Death_B'].filter(n => THREE.AnimationClip.findByName(mkrig.knightRig.clips, n));
+      if (!names.length) return 0.55;
+      const chosen = names[Math.floor(Math.random() * names.length)];
+      const clip = THREE.AnimationClip.findByName(mkrig.knightRig.clips, chosen);
+      mkrig.knightRig.currentName = '';
+      playOnRig(mkrig.knightRig, chosen, { once: true, fade: 0.06, lock: 99, fallback: 'Idle' });
+      return clip ? clip.duration : 0.7;
+    }
+    const rig = target?.userData?.glbRig;
+    if (!rig) return 0;
+    const names = ['Death_A', 'Death_B'].filter(n => THREE.AnimationClip.findByName(rig.clips, n));
+    if (!names.length) return 0;
+    const chosen = names[Math.floor(Math.random() * names.length)];
+    const clip = THREE.AnimationClip.findByName(rig.clips, chosen);
+    rig.currentName = '';
+    play(target, chosen, { once: true, fade: 0.06, lock: 99 });
+    return clip ? clip.duration : 0.7;
   }
 
   function retire(root) {
@@ -352,6 +472,10 @@
         node.userData.mountedRig.horseRig.mixer.stopAllAction();
         node.userData.mountedRig.riderRig.mixer.stopAllAction();
         node.userData.mountedRig.bowRig.mixer.stopAllAction();
+      }
+      if (node.userData.mountedKnightRig) {
+        node.userData.mountedKnightRig.horseRig.mixer.stopAllAction();
+        node.userData.mountedKnightRig.knightRig.mixer.stopAllAction();
       }
     });
   }
@@ -399,5 +523,5 @@
     return Promise.allSettled(Object.keys(MODELS).map(loadSource));
   }
 
-  window.KingdomModels = { configure, preload, attach, attachMountedArcher, attachStatic, disposeGeometries: disposeUnitGeometries, getArrowMesh, update, action, retire };
+  window.KingdomModels = { configure, preload, attach, attachMountedArcher, attachMountedKnight, attachStatic, disposeGeometries: disposeUnitGeometries, getArrowMesh, update, action, die, retire };
 })();

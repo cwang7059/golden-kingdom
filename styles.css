@@ -63,6 +63,24 @@ button:focus-visible {
     0 32px 90px rgba(0, 0, 0, 0.62);
   isolation: isolate;
 }
+
+/* Desktop / wide window: fill more screen with a landscape playfield. */
+@media (min-width: 720px) {
+  #game-shell {
+    width: min(96vw, 1480px);
+    height: min(92dvh, 920px);
+    max-width: none;
+    aspect-ratio: auto;
+    border-radius: 18px;
+  }
+}
+
+@media (min-width: 1500px) {
+  #game-shell {
+    width: min(94vw, 1680px);
+    height: min(90dvh, 980px);
+  }
+}
 #game-shell::after {
   content: "";
   position: absolute;
@@ -174,6 +192,37 @@ button:focus-visible {
   background: linear-gradient(90deg, #62cbbc, var(--gold));
   box-shadow: 0 0 8px rgba(124, 225, 211, 0.36);
   transition: width 150ms linear;
+}
+.wave-skip-btn {
+  margin-top: 8px;
+  width: 100%;
+  height: 28px;
+  padding: 0 10px;
+  display: none;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  color: #162a34;
+  background: linear-gradient(180deg, #f6dc96, #d9ab4f);
+  border: 1px solid #ffebb3;
+  border-radius: 7px;
+  box-shadow: 0 3px 0 #8d632a, 0 5px 12px rgba(5, 13, 22, 0.32);
+  font-size: 11px;
+  font-weight: 900;
+  cursor: pointer;
+  transition: transform 120ms ease, filter 120ms ease;
+}
+.wave-skip-btn.show { display: flex; }
+.wave-skip-btn:hover { filter: brightness(1.06); }
+.wave-skip-btn:active { transform: translateY(1px); box-shadow: 0 1px 0 #8d632a; }
+.wave-skip-btn .skip-ico { font-size: 13px; }
+.wave-skip-btn .skip-bonus {
+  padding: 1px 6px;
+  color: #ffe8a3;
+  background: rgba(16, 33, 48, 0.88);
+  border-radius: 99px;
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
 }
 
 #minimap-wrap {
@@ -388,6 +437,11 @@ button:focus-visible {
 .modal-stats div { display: flex; align-items: center; justify-content: space-between; padding: 7px 2px; border-bottom: 1px solid rgba(231, 199, 126, 0.13); }
 .modal-stats div:last-child { border-bottom: 0; }
 .modal-stats b { min-width: 44px; color: var(--cream); font-size: 15px; font-variant-numeric: tabular-nums; }
+.modal-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
 .modal-btn {
   width: 100%;
   padding: 13px 18px;
@@ -401,6 +455,14 @@ button:focus-visible {
   cursor: pointer;
 }
 .modal-btn:active { transform: translateY(2px); box-shadow: 0 2px 0 #8d632a; }
+.modal-btn[hidden] { display: none; }
+.modal-btn-secondary {
+  color: #e8f0f4;
+  background: linear-gradient(180deg, #355468, #243f52);
+  border-color: rgba(231, 199, 126, 0.35);
+  box-shadow: 0 4px 0 #132636, 0 9px 20px rgba(0, 0, 0, 0.26);
+}
+.modal-btn-secondary:active { box-shadow: 0 2px 0 #132636; }
 
 @media (max-width: 500px) {
   #game-shell {
